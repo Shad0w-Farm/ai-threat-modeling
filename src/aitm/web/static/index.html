@@ -1,0 +1,108 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>AI Threat Modeling</title>
+  <link rel="stylesheet" href="/static/app.css">
+</head>
+<body>
+<header>
+  <div class="brand">
+    <span class="logo" aria-hidden="true">◆</span>
+    <div>
+      <h1>AI Threat Modeling</h1>
+      <p class="sub">STRIDE · OWASP Top 10 for LLM apps · LINDDUN, from architecture as code</p>
+    </div>
+  </div>
+  <div class="status" id="status">loading…</div>
+</header>
+
+<main>
+  <section class="panel input">
+    <div class="tabs" role="tablist">
+      <button class="tab active" data-tab="yaml" role="tab">Model (YAML)</button>
+      <button class="tab" data-tab="describe" role="tab">Describe in words</button>
+      <button class="tab" data-tab="settings" role="tab">Settings</button>
+    </div>
+
+    <div class="tabpane" id="pane-yaml">
+      <label class="row">Example
+        <select id="example"></select>
+      </label>
+      <textarea id="yaml" spellcheck="false" aria-label="System model YAML"></textarea>
+      <div class="row">
+        <label class="check"><input type="checkbox" id="use-llm"> Add LLM-suggested threats</label>
+        <button id="analyze" class="primary">Analyze</button>
+      </div>
+      <details class="help">
+        <summary>Model format</summary>
+        <p>Components have an <code>id</code>, a <code>type</code> (external_entity, process, data_store,
+          api_gateway, queue, identity_provider, third_party_api, llm, agent, vector_store, tool, model_registry),
+          a <code>trust_zone</code>, optional <code>data</code> classes (pii, credentials, secrets, payment, phi…)
+          and the <code>controls</code> already in place (waf, rate_limiting, mfa, prompt_guard…).
+          Data flows have <code>source</code>, <code>target</code>, <code>protocol</code>, <code>data</code>
+          and <code>authenticated</code>. Add the suggested controls you implement and re-run to close threats.</p>
+      </details>
+    </div>
+
+    <div class="tabpane hidden" id="pane-describe">
+      <textarea id="describe-text" class="short"
+        placeholder="e.g. Customers use a React web app behind an API gateway. A FastAPI backend stores orders in Postgres and uses a LangGraph agent with an LLM and a vector store for support answers."></textarea>
+      <div class="row">
+        <label class="check"><input type="checkbox" id="describe-llm"> Use the LLM to draft</label>
+        <button id="describe">Draft model</button>
+      </div>
+      <p class="muted">The draft goes into the YAML tab for you to check and edit.</p>
+    </div>
+
+    <div class="tabpane hidden" id="pane-settings">
+      <label class="row">API key (only if the server requires one)
+        <input type="password" id="api-key" autocomplete="off">
+      </label>
+      <p class="muted">The key is kept in this tab's memory only and sent as the X-API-Key header.</p>
+    </div>
+  </section>
+
+  <section class="panel output">
+    <div id="empty" class="empty">Pick an example or paste your model, then press Analyze.</div>
+    <div id="result" class="hidden">
+      <div class="cards" id="cards"></div>
+      <div class="tabs" role="tablist">
+        <button class="rtab active" data-rtab="threats">Threats</button>
+        <button class="rtab" data-rtab="diagram">Diagram</button>
+        <button class="rtab" data-rtab="controls">Suggested controls</button>
+        <button class="rtab" data-rtab="export">Export</button>
+      </div>
+      <div class="rpane" id="r-threats">
+        <div class="filters">
+          <input id="filter" placeholder="Filter threats…" aria-label="Filter threats">
+          <select id="f-sev"><option value="">All severities</option><option>critical</option><option>high</option><option>medium</option><option>low</option></select>
+          <select id="f-status"><option value="open">Open</option><option value="">All</option><option value="mitigated">Mitigated</option></select>
+          <select id="f-fw"><option value="">All frameworks</option><option>STRIDE</option><option>OWASP-LLM</option><option>LINDDUN</option></select>
+        </div>
+        <div id="threats"></div>
+      </div>
+      <div class="rpane hidden" id="r-diagram">
+        <div id="mermaid-out" class="diagram"></div>
+        <details><summary>Mermaid source</summary><pre id="mermaid-src"></pre></details>
+      </div>
+      <div class="rpane hidden" id="r-controls"><div id="controls"></div></div>
+      <div class="rpane hidden" id="r-export">
+        <p>Download this threat model:</p>
+        <div class="row">
+          <button data-fmt="markdown">Markdown</button>
+          <button data-fmt="json">JSON</button>
+          <button data-fmt="sarif">SARIF (GitHub code scanning)</button>
+        </div>
+      </div>
+      <div id="notes" class="notes"></div>
+    </div>
+    <div id="error" class="error hidden" role="alert"></div>
+  </section>
+</main>
+<footer>aitm · rules are a starting point, not a substitute for a security review · <a href="/docs">API docs</a></footer>
+<script src="/static/mermaid.min.js"></script>
+<script src="/static/app.js"></script>
+</body>
+</html>

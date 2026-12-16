@@ -1,0 +1,18 @@
+name: Web shop
+description: Classic three-tier e-commerce site with card payments through a payment provider.
+components:
+  - {id: shopper, name: Shopper, type: external_entity, trust_zone: internet}
+  - {id: web, name: Storefront (Next.js), type: process, trust_zone: dmz, internet_facing: true}
+  - {id: idp, name: Identity provider, type: identity_provider, trust_zone: dmz}
+  - {id: api, name: Orders API, type: process, trust_zone: internal}
+  - {id: db, name: Postgres, type: data_store, trust_zone: restricted, data: [pii]}
+  - {id: cache, name: Redis cache, type: data_store, trust_zone: internal}
+  - {id: payments, name: Payment provider, type: third_party_api, trust_zone: third_party}
+data_flows:
+  - {source: shopper, target: web, protocol: https, data: [pii, credentials]}
+  - {source: shopper, target: idp, protocol: https, data: [credentials]}
+  - {source: web, target: api, protocol: http, data: [pii]}
+  - {source: api, target: db, protocol: postgres, data: [pii]}
+  - {source: api, target: cache, protocol: redis}
+  - {source: api, target: payments, protocol: https, data: [payment, pii]}
+  - {source: payments, target: api, protocol: https, authenticated: false}

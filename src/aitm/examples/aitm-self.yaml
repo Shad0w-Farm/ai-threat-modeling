@@ -1,0 +1,33 @@
+name: AI Threat Modeling app (self model)
+description: >
+  This app threat-modeling itself. Analysts use the web UI or CI calls the API with an API key.
+  The API runs the rule engine and can call an OpenAI-compatible LLM (local Ollama or a hosted model).
+  Prometheus scrapes metrics. No database: the service is stateless.
+trust_zones:
+  - {id: internet, name: Internet / corporate network, trust: 1}
+  - {id: cluster, name: Kubernetes namespace, trust: 7}
+  - {id: llm_zone, name: LLM provider (local or hosted), trust: 4}
+components:
+  - {id: analyst, name: Analyst browser, type: external_entity, trust_zone: internet, data: [internal],
+     controls: [api_key]}
+  - {id: ci, name: CI pipeline, type: external_entity, trust_zone: internet, controls: [api_key]}
+# residual risks are deliberately left open; see docs/DESIGN.md
+  - {id: ingress, name: Ingress (TLS), type: api_gateway, trust_zone: cluster, internet_facing: true,
+     controls: [tls, rate_limiting, api_key, error_handling, authorization, logging, sbom, signed_images]}
+  - {id: app, name: aitm API and UI, type: process, trust_zone: cluster,
+     controls: [api_key, input_validation, rate_limiting, error_handling, audit_logging, least_privilege,
+                dependency_scanning, sbom]}
+  - {id: llm, name: OpenAI-compatible LLM, type: llm, trust_zone: llm_zone,
+     controls: [prompt_guard, output_validation, token_budget, no_secrets_in_prompt, model_provenance,
+                human_review]}
+  - {id: secrets, name: Kubernetes secret (API keys), type: data_store, trust_zone: cluster, data: [secrets],
+     controls: [secrets_manager, access_control, encryption_at_rest, backup, audit_logging]}
+  - {id: prometheus, name: Prometheus, type: process, trust_zone: cluster, controls: [least_privilege, sbom]}
+data_flows:
+  - {id: f_ui, source: analyst, target: ingress, protocol: https, data: [internal]}
+  - {id: f_ci, source: ci, target: ingress, protocol: https, data: [internal]}
+  - {id: f_ing_app, source: ingress, target: app, protocol: http, data: [internal]}
+  - {id: f_app_llm, source: app, target: llm, protocol: https, data: [internal]}
+  - {id: f_llm_app, source: llm, target: app, protocol: https}
+  - {id: f_secret, source: secrets, target: app, protocol: k8s-env, encrypted: true, data: [secrets]}
+  - {id: f_scrape, source: prometheus, target: app, protocol: http}

@@ -1,0 +1,38 @@
+name: Customer support RAG agent
+description: >
+  Customers chat with a support agent on the website. The agent (LangGraph) retrieves policy
+  documents from a vector store, calls a hosted LLM, and can look up and refund orders through tools.
+trust_zones:
+  - {id: internet, name: Internet, trust: 0}
+  - {id: third_party, name: LLM provider, trust: 3}
+  - {id: dmz, name: Edge, trust: 4}
+  - {id: app, name: Application cluster, trust: 7}
+  - {id: data, name: Data zone, trust: 9}
+components:
+  - {id: customer, name: Customer, type: external_entity, trust_zone: internet}
+  - {id: support_staff, name: Support staff, type: external_entity, trust_zone: internet, controls: [mfa]}
+  - {id: gateway, name: API gateway, type: api_gateway, trust_zone: dmz, internet_facing: true,
+     controls: [waf, rate_limiting, oidc]}
+  - {id: chat_api, name: Chat API, type: process, trust_zone: app, controls: [input_validation, audit_logging]}
+  - {id: agent, name: Support agent (LangGraph), type: agent, trust_zone: app}
+  - {id: llm, name: Hosted LLM, type: llm, trust_zone: third_party}
+  - {id: kb, name: Policy knowledge base, type: vector_store, trust_zone: app}
+  - {id: ingest, name: Document ingestion job, type: process, trust_zone: app}
+  - {id: orders_tool, name: Orders and refunds tool, type: tool, trust_zone: app}
+  - {id: orders_db, name: Orders database, type: data_store, trust_zone: data, data: [pii, payment],
+     controls: [encryption_at_rest, backup]}
+  - {id: chat_logs, name: Conversation logs, type: data_store, trust_zone: data, data: [pii]}
+data_flows:
+  - {id: f_chat, source: customer, target: gateway, protocol: https, data: [pii]}
+  - {id: f_staff, source: support_staff, target: ingest, protocol: https, data: [internal]}
+  - {id: f_gw_api, source: gateway, target: chat_api, protocol: mtls, data: [pii]}
+  - {id: f_api_agent, source: chat_api, target: agent, protocol: grpc, data: [pii]}
+  - {id: f_agent_llm, source: agent, target: llm, protocol: https, data: [pii]}
+  - {id: f_llm_agent, source: llm, target: agent, protocol: https}
+  - {id: f_kb_agent, source: kb, target: agent, protocol: https}
+  - {id: f_ingest_kb, source: ingest, target: kb, protocol: https}
+  - {id: f_agent_tool, source: agent, target: orders_tool, protocol: http}
+  - {id: f_tool_agent, source: orders_tool, target: agent, protocol: http}
+  - {id: f_tool_db, source: orders_tool, target: orders_db, protocol: postgres+tls, data: [pii, payment]}
+  - {id: f_api_logs, source: chat_api, target: chat_logs, protocol: postgres+tls, data: [pii]}
+  - {id: f_agent_api, source: agent, target: chat_api, protocol: grpc}

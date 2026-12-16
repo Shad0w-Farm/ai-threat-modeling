@@ -1,0 +1,12 @@
+.venv
+.git
+**/__pycache__
+.pytest_cache
+.ruff_cache
+.coverage
+reports
+deploy
+docs
+tests
+*.egg-info
+.env
