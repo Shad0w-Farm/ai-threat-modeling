@@ -30,7 +30,7 @@ jobs:
         run: pytest --junitxml=reports/junit.xml --cov-report=xml:reports/coverage.xml
       - name: Demo page is up to date
         run: python scripts/build_demo.py && git diff --exit-code docs/demo/index.html
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: always()
         with: { name: test-reports, path: reports/ }
 
@@ -64,7 +64,7 @@ jobs:
             aitm analyze "$m" -f sarif -o "reports/threat-model-$n.sarif" --fail-on critical
           done
           cat reports/threat-model-*.md >> "$GITHUB_STEP_SUMMARY"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: always()
         with: { name: threat-model, path: reports/ }
 
@@ -90,7 +90,7 @@ jobs:
         run: docker run --rm -v /var/run/docker.sock:/var/run/docker.sock -v "$PWD:/work" -w /work aquasec/trivy:0.77.0 image --scanners vuln,secret --severity HIGH,CRITICAL --ignore-unfixed --exit-code 1 aitm:ci
       - name: SBOM (CycloneDX)
         run: docker run --rm -v /var/run/docker.sock:/var/run/docker.sock -v "$PWD:/work" -w /work aquasec/trivy:0.77.0 image --format cyclonedx --output sbom.cdx.json aitm:ci
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with: { name: sbom, path: sbom.cdx.json }
       - name: Smoke test the container
         run: |
