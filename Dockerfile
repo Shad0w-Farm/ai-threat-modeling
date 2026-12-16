@@ -6,6 +6,8 @@ ARG BUILDER_IMAGE=python:3.13-slim-trixie@sha256:168d3a5d10f2152f8e8d77b6843ac82
 ARG RUNTIME_IMAGE=gcr.io/distroless/python3-debian13:nonroot@sha256:ea9e345788506e3b546f48ac256f461ab4c98bd08360878ae27fb1ec500304f0
 
 # ---- build: install the app and its dependencies into /app/site-packages
+# Images are pinned by digest in the ARGs above, which hadolint cannot see.
+# hadolint ignore=DL3006
 FROM ${BUILDER_IMAGE} AS build
 ENV PIP_NO_CACHE_DIR=1 PIP_DISABLE_PIP_VERSION_CHECK=1
 WORKDIR /src
@@ -19,6 +21,7 @@ RUN --mount=type=secret,id=pipca,required=false \
  && find /app/site-packages -name '__pycache__' -prune -exec rm -rf {} +
 
 # ---- runtime
+# hadolint ignore=DL3006
 FROM ${RUNTIME_IMAGE}
 LABEL org.opencontainers.image.title="aitm" \
       org.opencontainers.image.description="AI threat modeling (STRIDE, OWASP LLM Top 10, LINDDUN)" \
