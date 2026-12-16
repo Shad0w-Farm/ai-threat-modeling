@@ -108,10 +108,12 @@ jobs:
           docker tag aitm:ci "$IMG:$TAG"; docker tag aitm:ci "$IMG:sha-${GITHUB_SHA::7}"
           docker push "$IMG:$TAG"; docker push "$IMG:sha-${GITHUB_SHA::7}"
           echo "DIGEST=$(docker inspect --format='{{index .RepoDigests 0}}' "$IMG:$TAG")" >> "$GITHUB_ENV"
+      # Keyless signing writes the image digest and this repo's name to the public Sigstore
+      # transparency log. Off by default; set the repository variable COSIGN_SIGN=true to turn it on.
       - uses: sigstore/cosign-installer@v3
-        if: github.event_name == 'push'
+        if: github.event_name == 'push' && vars.COSIGN_SIGN == 'true'
       - name: Sign image (keyless)
-        if: github.event_name == 'push'
+        if: github.event_name == 'push' && vars.COSIGN_SIGN == 'true'
         run: cosign sign --yes "$DIGEST"
 
   k8s:
