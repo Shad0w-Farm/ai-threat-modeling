@@ -122,7 +122,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: azure/setup-helm@v4
+      - uses: azure/setup-helm@v5
       - name: Helm lint and render
         run: |
           helm lint --strict deploy/helm/aitm --set secrets.existingSecret=aitm-secrets
