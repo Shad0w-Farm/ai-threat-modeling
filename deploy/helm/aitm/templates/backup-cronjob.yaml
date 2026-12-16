@@ -1,0 +1,66 @@
+{{- if and .Values.persistence.enabled .Values.persistence.backup.enabled }}
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: {{ include "aitm.fullname" . }}-backup
+  namespace: {{ .Release.Namespace }}
+  labels: {{- include "aitm.labels" . | nindent 4 }}
+spec:
+  schedule: {{ .Values.persistence.backup.schedule | quote }}
+  concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: 3
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    spec:
+      backoffLimit: 1
+      template:
+        metadata:
+          labels: {{- include "aitm.selectorLabels" . | nindent 12 }}
+            app.kubernetes.io/component: backup
+        spec:
+          restartPolicy: Never
+          serviceAccountName: {{ include "aitm.fullname" . }}
+          automountServiceAccountToken: false
+          # the volume is ReadWriteOnce: schedule next to the app pod
+          affinity:
+            podAffinity:
+              requiredDuringSchedulingIgnoredDuringExecution:
+                - topologyKey: kubernetes.io/hostname
+                  labelSelector:
+                    matchLabels: {{- include "aitm.selectorLabels" . | nindent 22 }}
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 65532
+            runAsGroup: 65532
+            fsGroup: 65532
+            seccompProfile: { type: RuntimeDefault }
+          containers:
+            - name: backup
+              image: {{ include "aitm.image" . | quote }}
+              imagePullPolicy: {{ .Values.image.pullPolicy }}
+              command: ["python3", "-c"]
+              args:
+                - |
+                  import datetime, pathlib, sys
+                  from aitm.store import Store
+                  d = pathlib.Path("/data/backups"); d.mkdir(exist_ok=True)
+                  out = d / ("aitm-" + datetime.datetime.now(datetime.UTC).strftime("%Y%m%dT%H%M%SZ") + ".db")
+                  st = Store("/data/aitm.db"); st.backup(out); st.close()
+                  keep = {{ .Values.persistence.backup.keep | int }}
+                  for old in sorted(d.glob("aitm-*.db"))[:-keep]:
+                      old.unlink()
+                  print("backup", out)
+              securityContext:
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities: { drop: [ALL] }
+              resources:
+                requests: { cpu: 10m, memory: 64Mi }
+                limits: { cpu: 500m, memory: 256Mi }
+              volumeMounts:
+                - { name: data, mountPath: /data }
+          volumes:
+            - name: data
+              persistentVolumeClaim:
+                claimName: {{ .Values.persistence.existingClaim | default (printf "%s-data" (include "aitm.fullname" .)) }}
+{{- end }}

@@ -55,3 +55,7 @@ th, td { text-align: left; padding: 6px 8px; border-bottom: 1px solid var(--line
 .notes { margin-top: 10px; }
 footer { color: var(--muted); font-size: 12px; text-align: center; padding: 10px 0 20px; }
 footer a { color: var(--accent); }
+table.saved { width: 100%; border-collapse: collapse; margin-top: .5rem; }
+table.saved td { padding: .4rem .3rem; border-bottom: 1px solid #e5e7eb; vertical-align: top; }
+button.danger { color: #b91c1c; }
+.hidden { display: none !important; }

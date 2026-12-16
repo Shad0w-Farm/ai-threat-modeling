@@ -1,0 +1,99 @@
+# Runs when a version tag such as v0.2.0 is pushed. Free on GitHub Actions and GHCR.
+# Publishes a multi-arch image (amd64, arm64), an SBOM, the Helm chart and an offline wheel bundle
+# as release assets. Image signing stays opt-in (repository variable COSIGN_SIGN=true), because
+# keyless signing writes to the public Sigstore log.
+name: release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+  packages: write
+  id-token: write
+
+env:
+  IMAGE: ghcr.io/${{ github.repository }}
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Check the tag matches the package version
+        run: |
+          V=$(grep -m1 '^version' pyproject.toml | cut -d'"' -f2)
+          test "v$V" = "$GITHUB_REF_NAME" || { echo "tag $GITHUB_REF_NAME != pyproject version $V"; exit 1; }
+
+      - uses: docker/setup-qemu-action@v3
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Image name in lower case, version without the v
+        run: |
+          echo "IMG=$(echo "$IMAGE" | tr '[:upper:]' '[:lower:]')" >> "$GITHUB_ENV"
+          echo "VERSION=${GITHUB_REF_NAME#v}" >> "$GITHUB_ENV"
+
+      - name: Build and push (amd64, arm64)
+        id: build
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          platforms: linux/amd64,linux/arm64
+          push: true
+          provenance: true
+          sbom: true
+          tags: |
+            ${{ env.IMG }}:${{ env.VERSION }}
+            ${{ env.IMG }}:${{ github.ref_name }}
+            ${{ env.IMG }}:latest
+
+      - name: Scan the released image (Trivy)
+        run: |
+          docker run --rm aquasec/trivy:0.77.0 image --severity HIGH,CRITICAL --ignore-unfixed \
+            --exit-code 1 "$IMG@${{ steps.build.outputs.digest }}"
+
+      - name: SBOM (CycloneDX)
+        run: |
+          docker run --rm -v "$PWD:/out" aquasec/trivy:0.77.0 image --format cyclonedx \
+            -o /out/aitm-sbom.cdx.json "$IMG@${{ steps.build.outputs.digest }}"
+
+      - uses: azure/setup-helm@v4
+      - name: Package the Helm chart
+        run: |
+          # the chart's default image tag is its appVersion, which the build above pushed
+          sed -i "s/^version:.*/version: $VERSION/; s/^appVersion:.*/appVersion: \"$VERSION\"/" deploy/helm/aitm/Chart.yaml
+          sed -i "0,/repository:/s#repository: .*#repository: $IMG#" deploy/helm/aitm/values.yaml
+          helm lint --strict deploy/helm/aitm --set secrets.existingSecret=x
+          helm package deploy/helm/aitm -d dist
+
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.13" }
+      - name: Wheels for offline install
+        run: |
+          python -m pip wheel --wheel-dir wheels .
+          tar -czf dist/aitm-wheels-${GITHUB_REF_NAME}.tar.gz wheels
+          python -m pip install build && python -m build --sdist --outdir dist .
+
+      - uses: sigstore/cosign-installer@v3
+        if: vars.COSIGN_SIGN == 'true'
+      - name: Sign image (keyless, opt-in)
+        if: vars.COSIGN_SIGN == 'true'
+        run: cosign sign --yes "$IMG@${{ steps.build.outputs.digest }}"
+
+      - name: Create the GitHub release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          mv aitm-sbom.cdx.json dist/
+          (cd dist && sha256sum * > SHA256SUMS)
+          NOTES=$(awk "/^## \\[${GITHUB_REF_NAME#v}\\]/{f=1;next} /^## \\[/{f=0} f" CHANGELOG.md)
+          printf '%s\n\nImage: `%s:%s` (digest `%s`)\n' "$NOTES" "$IMG" "$VERSION" \
+            "${{ steps.build.outputs.digest }}" > notes.md
+          gh release create "$GITHUB_REF_NAME" dist/* --title "$GITHUB_REF_NAME" --notes-file notes.md

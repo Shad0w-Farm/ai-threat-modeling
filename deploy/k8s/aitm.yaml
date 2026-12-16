@@ -1,6 +1,13 @@
-# Rendered from deploy/helm/aitm with default values: helm template aitm deploy/helm/aitm -n aitm
-# Apply: kubectl create ns aitm && kubectl apply -f deploy/k8s/aitm.yaml
-# Set real API keys first: edit the Secret or use an existing one.
+# Plain Kubernetes manifests, rendered from deploy/helm/aitm:
+#   helm template aitm deploy/helm/aitm -n aitm --set secrets.existingSecret=aitm-secrets
+# Install:
+#   kubectl create namespace aitm
+#   kubectl -n aitm create secret generic aitm-secrets \
+#     --from-literal=AITM_API_KEYS="admin:admin:$(openssl rand -hex 24)" --from-literal=AITM_LLM_API_KEY=
+#   kubectl -n aitm apply -f deploy/k8s/aitm.yaml
+# The image tag is the chart version; it is published when a v* tag is pushed (see docs/ENTERPRISE.md).
+# Until then, or if you forked the repo, set the image to one you built: ghcr.io/<owner>/ai-threat-modeling:main
+---
 ---
 # Source: aitm/templates/networkpolicy.yaml
 apiVersion: networking.k8s.io/v1
@@ -11,9 +18,9 @@ metadata:
   labels:
     app.kubernetes.io/name: aitm
     app.kubernetes.io/instance: aitm
-    app.kubernetes.io/version: "0.1.0"
+    app.kubernetes.io/version: "0.2.0"
     app.kubernetes.io/managed-by: Helm
-    helm.sh/chart: aitm-0.1.0
+    helm.sh/chart: aitm-0.2.0
 spec:
   podSelector:
     matchLabels:
@@ -39,9 +46,9 @@ metadata:
   labels:
     app.kubernetes.io/name: aitm
     app.kubernetes.io/instance: aitm
-    app.kubernetes.io/version: "0.1.0"
+    app.kubernetes.io/version: "0.2.0"
     app.kubernetes.io/managed-by: Helm
-    helm.sh/chart: aitm-0.1.0
+    helm.sh/chart: aitm-0.2.0
 spec:
   minAvailable: 1
   selector:
@@ -58,27 +65,10 @@ metadata:
   labels:
     app.kubernetes.io/name: aitm
     app.kubernetes.io/instance: aitm
-    app.kubernetes.io/version: "0.1.0"
+    app.kubernetes.io/version: "0.2.0"
     app.kubernetes.io/managed-by: Helm
-    helm.sh/chart: aitm-0.1.0
+    helm.sh/chart: aitm-0.2.0
 automountServiceAccountToken: false
----
-# Source: aitm/templates/secret.yaml
-apiVersion: v1
-kind: Secret
-metadata:
-  name: aitm
-  namespace: aitm
-  labels:
-    app.kubernetes.io/name: aitm
-    app.kubernetes.io/instance: aitm
-    app.kubernetes.io/version: "0.1.0"
-    app.kubernetes.io/managed-by: Helm
-    helm.sh/chart: aitm-0.1.0
-type: Opaque
-stringData:
-  AITM_API_KEYS: ""
-  AITM_LLM_API_KEY: ""
 ---
 # Source: aitm/templates/configmap.yaml
 apiVersion: v1
@@ -89,13 +79,20 @@ metadata:
   labels:
     app.kubernetes.io/name: aitm
     app.kubernetes.io/instance: aitm
-    app.kubernetes.io/version: "0.1.0"
+    app.kubernetes.io/version: "0.2.0"
     app.kubernetes.io/managed-by: Helm
-    helm.sh/chart: aitm-0.1.0
+    helm.sh/chart: aitm-0.2.0
 data:
+  AITM_REQUIRE_AUTH: "1"
+  AITM_LOG_LEVEL: "INFO"
   AITM_RATE_LIMIT_PER_MIN: "60"
   AITM_MAX_BODY_BYTES: "1.048576e+06"
   AITM_TRUST_PROXY: "0"
+  AITM_API_KEY_DEFAULT_ROLE: "analyst"
+  AITM_AUTH_PROXY_HEADER: ""
+  AITM_AUTH_PROXY_GROUPS_HEADER: ""
+  AITM_ROLE_MAP: ""
+  AITM_AUTH_PROXY_DEFAULT_ROLE: "viewer"
   AITM_LLM_PROVIDER: "none"
   AITM_LLM_BASE_URL: "http://ollama:11434/v1"
   AITM_LLM_MODEL: "qwen2.5:3b"
@@ -111,9 +108,9 @@ metadata:
   labels:
     app.kubernetes.io/name: aitm
     app.kubernetes.io/instance: aitm
-    app.kubernetes.io/version: "0.1.0"
+    app.kubernetes.io/version: "0.2.0"
     app.kubernetes.io/managed-by: Helm
-    helm.sh/chart: aitm-0.1.0
+    helm.sh/chart: aitm-0.2.0
 spec:
   type: ClusterIP
   selector:
@@ -131,9 +128,9 @@ metadata:
   labels:
     app.kubernetes.io/name: aitm
     app.kubernetes.io/instance: aitm
-    app.kubernetes.io/version: "0.1.0"
+    app.kubernetes.io/version: "0.2.0"
     app.kubernetes.io/managed-by: Helm
-    helm.sh/chart: aitm-0.1.0
+    helm.sh/chart: aitm-0.2.0
 spec:
   revisionHistoryLimit: 5
   selector:
@@ -149,7 +146,8 @@ spec:
         app.kubernetes.io/name: aitm
         app.kubernetes.io/instance: aitm
       annotations:
-        checksum/config: ace239e1b805c062ca756330307fc076a68a3e63c918ac93260aca87f07b9351
+        checksum/config: dd45b793f20d9ad8aa7575e95a9de03f2427f8fdda4e3d817fa41e81ee1e53df
+        checksum/secret: 01ba4719c80b6fe911b091a7c05124b64eeece964e09c058ef8f9805daca546b
     spec:
       serviceAccountName: aitm
       automountServiceAccountToken: false
@@ -162,13 +160,13 @@ spec:
       terminationGracePeriodSeconds: 30
       containers:
         - name: aitm
-          image: "ghcr.io/shad0w-farm/ai-threat-modeling:0.1.0"
+          image: "ghcr.io/shad0w-farm/ai-threat-modeling:0.2.0"
           imagePullPolicy: IfNotPresent
           ports:
             - { name: http, containerPort: 8000, protocol: TCP }
           envFrom:
             - configMapRef: { name: aitm }
-            - secretRef: { name: aitm }
+            - secretRef: { name: aitm-secrets }
           securityContext:
             allowPrivilegeEscalation: false
             readOnlyRootFilesystem: true
@@ -217,9 +215,9 @@ metadata:
   labels:
     app.kubernetes.io/name: aitm
     app.kubernetes.io/instance: aitm
-    app.kubernetes.io/version: "0.1.0"
+    app.kubernetes.io/version: "0.2.0"
     app.kubernetes.io/managed-by: Helm
-    helm.sh/chart: aitm-0.1.0
+    helm.sh/chart: aitm-0.2.0
 spec:
   scaleTargetRef: { apiVersion: apps/v1, kind: Deployment, name: aitm }
   minReplicas: 2

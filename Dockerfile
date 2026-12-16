@@ -18,16 +18,20 @@ RUN --mount=type=secret,id=pipca,required=false \
     if [ -f /run/secrets/pipca ]; then export PIP_CERT=/run/secrets/pipca; fi; \
     pip install --target /app/site-packages . \
  && rm -rf /app/site-packages/bin \
- && find /app/site-packages -name '__pycache__' -prune -exec rm -rf {} +
+ && find /app/site-packages -name '__pycache__' -prune -exec rm -rf {} + \
+ && mkdir -p /data
 
 # ---- runtime
 # hadolint ignore=DL3006
 FROM ${RUNTIME_IMAGE}
 LABEL org.opencontainers.image.title="aitm" \
       org.opencontainers.image.description="AI threat modeling (STRIDE, OWASP LLM Top 10, LINDDUN)" \
-      org.opencontainers.image.licenses="Apache-2.0"
+      org.opencontainers.image.licenses="MIT" \
+      org.opencontainers.image.source="https://github.com/Shad0w-Farm/ai-threat-modeling"
 ENV PYTHONPATH=/app/site-packages PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 AITM_LLM_PROVIDER=none
 COPY --from=build --chown=0:0 /app/site-packages /app/site-packages
+# writable home for the optional SQLite database (AITM_DB_PATH=/data/aitm.db); mount a volume here
+COPY --from=build --chown=65532:65532 /data /data
 USER 65532:65532
 EXPOSE 8000
 HEALTHCHECK --interval=30s --timeout=3s --retries=3 \

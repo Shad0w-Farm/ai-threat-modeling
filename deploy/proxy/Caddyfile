@@ -1,0 +1,14 @@
+# HTTPS for aitm with Caddy. "tls internal" uses Caddy's own local CA (free, works offline).
+# For a real hostname replace the site address with aitm.example.com and remove "tls internal":
+# Caddy then gets a certificate from Let's Encrypt, or use "tls /certs/cert.pem /certs/key.pem" for your company CA.
+{
+	admin off
+	auto_https disable_redirects
+}
+
+https://localhost:8443 {
+	tls internal
+	encode gzip
+	header Strict-Transport-Security "max-age=31536000"
+	reverse_proxy aitm:8000
+}

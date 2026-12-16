@@ -1,0 +1,64 @@
+# Example values for a company cluster. Copy, adjust and install with:
+#   helm upgrade --install aitm deploy/helm/aitm -n aitm --create-namespace -f deploy/helm/aitm/values-enterprise.yaml
+#
+# Before installing:
+#   1. Mirror the image to your registry and pin its digest (air-gapped: see docs/ENTERPRISE.md).
+#   2. Create the keys Secret from `aitm keygen` output:
+#        kubectl -n aitm create secret generic aitm-keys --from-file=keys.yaml
+#   3. Point your ingress at oauth2-proxy (or your IdP's auth endpoint) for single sign-on.
+image:
+  repository: registry.example.com/security/aitm
+  digest: ""            # sha256:...  pin what you scanned and approved
+
+config:
+  requireAuth: true
+  trustProxy: true      # the ingress controller sets X-Forwarded-For and the SSO headers
+  rateLimitPerMin: 120
+  sso:
+    userHeader: X-Auth-Request-Email
+    groupsHeader: X-Auth-Request-Groups
+    roleMap: "secops=admin,appsec=admin,engineering=analyst"
+    defaultRole: viewer
+
+secrets:
+  keysFileSecret: aitm-keys   # hashed API keys for CI pipelines
+
+persistence:
+  enabled: true
+  size: 2Gi
+  retentionDays: 365
+  backup:
+    enabled: true
+    keep: 14
+
+autoscaling:
+  enabled: false        # one replica when persistence is on
+
+resources:
+  requests: { cpu: 100m, memory: 192Mi }
+  limits: { cpu: "1", memory: 512Mi }
+
+ingress:
+  enabled: true
+  className: nginx
+  host: aitm.example.com
+  annotations:
+    nginx.ingress.kubernetes.io/auth-url: "https://oauth2.example.com/oauth2/auth"
+    nginx.ingress.kubernetes.io/auth-signin: "https://oauth2.example.com/oauth2/start?rd=$scheme://$host$escaped_request_uri"
+    nginx.ingress.kubernetes.io/auth-response-headers: "X-Auth-Request-Email,X-Auth-Request-Groups"
+    nginx.ingress.kubernetes.io/proxy-body-size: "1m"
+    cert-manager.io/cluster-issuer: company-ca
+  tls:
+    - secretName: aitm-tls
+      hosts: [aitm.example.com]
+
+networkPolicy:
+  enabled: true
+  ingressFrom:
+    - namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: ingress-nginx } }
+    - namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: monitoring } }
+
+serviceMonitor:
+  enabled: true
+prometheusRule:
+  enabled: true

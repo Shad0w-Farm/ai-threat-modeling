@@ -1,6 +1,15 @@
-aitm is deployed. Try:
+aitm {{ .Chart.AppVersion }} is deployed.
+{{- if .Values.ingress.enabled }}
+  Open https://{{ .Values.ingress.host }}
+{{- else }}
   kubectl -n {{ .Release.Namespace }} port-forward svc/{{ include "aitm.fullname" . }} 8000:{{ .Values.service.port }}
-  open http://localhost:8000
-{{- if and (not .Values.secrets.existingSecret) (not .Values.secrets.apiKeys) }}
-WARNING: no API keys set; the API is open to anyone who can reach the Service.
+  then open http://localhost:8000
+{{- end }}
+Check the settings the pod sees:
+  kubectl -n {{ .Release.Namespace }} exec deploy/{{ include "aitm.fullname" . }} -- python3 -m aitm check-config
+{{- if .Values.persistence.enabled }}
+Saved analyses live on PVC {{ .Values.persistence.existingClaim | default (printf "%s-data" (include "aitm.fullname" .)) }} (kept on uninstall).
+{{- end }}
+{{- if not .Values.config.requireAuth }}
+WARNING: config.requireAuth is off. Without keys or SSO everyone who can reach the Service is an admin.
 {{- end }}

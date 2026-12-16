@@ -4,21 +4,37 @@ metadata:
   name: {{ include "aitm.fullname" . }}
   namespace: {{ .Release.Namespace }}
   labels: {{- include "aitm.labels" . | nindent 4 }}
+{{- if and .Values.config.requireAuth (not (or .Values.secrets.apiKeys .Values.secrets.existingSecret .Values.secrets.keysFileSecret .Values.config.sso.userHeader)) }}
+{{- fail "config.requireAuth is on: set secrets.apiKeys, secrets.existingSecret, secrets.keysFileSecret or config.sso.userHeader (or set config.requireAuth=false for a throwaway test)" }}
+{{- end }}
+{{- if and .Values.config.sso.userHeader (not .Values.config.trustProxy) }}
+{{- fail "config.sso.userHeader needs config.trustProxy=true and an ingress that sets the header" }}
+{{- end }}
+{{- if and .Values.persistence.enabled .Values.autoscaling.enabled }}
+{{- fail "persistence.enabled needs autoscaling.enabled=false (SQLite runs a single replica)" }}
+{{- end }}
 spec:
-  {{- if not .Values.autoscaling.enabled }}
+  {{- if .Values.persistence.enabled }}
+  replicas: 1
+  {{- else if not .Values.autoscaling.enabled }}
   replicas: {{ .Values.replicaCount }}
   {{- end }}
   revisionHistoryLimit: 5
   selector:
     matchLabels: {{- include "aitm.selectorLabels" . | nindent 6 }}
   strategy:
+    {{- if .Values.persistence.enabled }}
+    type: Recreate
+    {{- else }}
     type: RollingUpdate
     rollingUpdate: { maxSurge: 1, maxUnavailable: 0 }
+    {{- end }}
   template:
     metadata:
       labels: {{- include "aitm.selectorLabels" . | nindent 8 }}
       annotations:
         checksum/config: {{ include (print $.Template.BasePath "/configmap.yaml") . | sha256sum }}
+        checksum/secret: {{ include (print $.Template.BasePath "/secret.yaml") . | sha256sum }}
     spec:
       serviceAccountName: {{ include "aitm.fullname" . }}
       automountServiceAccountToken: false
@@ -62,9 +78,26 @@ spec:
           resources: {{- toYaml .Values.resources | nindent 12 }}
           volumeMounts:
             - { name: tmp, mountPath: /tmp }
+            {{- if .Values.persistence.enabled }}
+            - { name: data, mountPath: /data }
+            {{- end }}
+            {{- if .Values.secrets.keysFileSecret }}
+            - { name: keys, mountPath: /etc/aitm, readOnly: true }
+            {{- end }}
       volumes:
         - name: tmp
           emptyDir: { sizeLimit: 64Mi }
+        {{- if .Values.persistence.enabled }}
+        - name: data
+          persistentVolumeClaim:
+            claimName: {{ .Values.persistence.existingClaim | default (printf "%s-data" (include "aitm.fullname" .)) }}
+        {{- end }}
+        {{- if .Values.secrets.keysFileSecret }}
+        - name: keys
+          secret:
+            secretName: {{ .Values.secrets.keysFileSecret }}
+            items: [{ key: keys.yaml, path: keys.yaml }]
+        {{- end }}
       topologySpreadConstraints:
         - maxSkew: 1
           topologyKey: kubernetes.io/hostname

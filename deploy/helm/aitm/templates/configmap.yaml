@@ -5,9 +5,23 @@ metadata:
   namespace: {{ .Release.Namespace }}
   labels: {{- include "aitm.labels" . | nindent 4 }}
 data:
+  AITM_REQUIRE_AUTH: {{ ternary "1" "0" .Values.config.requireAuth | quote }}
+  AITM_LOG_LEVEL: {{ .Values.config.logLevel | quote }}
   AITM_RATE_LIMIT_PER_MIN: {{ .Values.config.rateLimitPerMin | quote }}
   AITM_MAX_BODY_BYTES: {{ .Values.config.maxBodyBytes | quote }}
   AITM_TRUST_PROXY: {{ ternary "1" "0" .Values.config.trustProxy | quote }}
+  AITM_API_KEY_DEFAULT_ROLE: {{ .Values.config.apiKeyDefaultRole | quote }}
+  AITM_AUTH_PROXY_HEADER: {{ .Values.config.sso.userHeader | quote }}
+  AITM_AUTH_PROXY_GROUPS_HEADER: {{ .Values.config.sso.groupsHeader | quote }}
+  AITM_ROLE_MAP: {{ .Values.config.sso.roleMap | quote }}
+  AITM_AUTH_PROXY_DEFAULT_ROLE: {{ .Values.config.sso.defaultRole | quote }}
+  {{- if .Values.secrets.keysFileSecret }}
+  AITM_API_KEYS_FILE: /etc/aitm/keys.yaml
+  {{- end }}
+  {{- if .Values.persistence.enabled }}
+  AITM_DB_PATH: /data/aitm.db
+  AITM_RETENTION_DAYS: {{ .Values.persistence.retentionDays | quote }}
+  {{- end }}
   AITM_LLM_PROVIDER: {{ .Values.config.llm.provider | quote }}
   AITM_LLM_BASE_URL: {{ .Values.config.llm.baseUrl | quote }}
   AITM_LLM_MODEL: {{ .Values.config.llm.model | quote }}

@@ -22,7 +22,7 @@ check again before you sign up.
 ## Recommendation
 
 1. **Start with local Ollama**: zero cost and your designs never leave your machine. `docker compose --profile llm up -d`,
-   then `docker exec aitm-ollama-1 ollama pull qwen2.5:3b` and set `AITM_LLM_PROVIDER=openai-compatible`.
+   then `docker compose exec ollama ollama pull qwen2.5:3b` and set `AITM_LLM_PROVIDER=ollama`.
 2. If you want better suggestions from a hosted model, **Claude Haiku 5.5** or **Gemini 2.5 Flash-Lite (paid tier)**
    cost about $1 per 1,000 analyses. Use the Gemini free tier only for designs you'd be fine sharing with Google.
 

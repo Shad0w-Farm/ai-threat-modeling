@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+from datetime import date
 from enum import Enum
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
@@ -125,6 +126,12 @@ class AcceptedRisk(BaseModel):
     reason: str = Field(..., min_length=10, max_length=1000)
     owner: str | None = Field(None, max_length=100)
     expires: str | None = Field(None, pattern=r"^\d{4}-\d{2}-\d{2}$", description="YYYY-MM-DD; expired = open again")
+
+    @field_validator("expires", mode="before")
+    @classmethod
+    def _date_to_str(cls, v: object) -> object:
+        # YAML reads an unquoted 2027-06-30 as a date; accept it and keep the ISO string
+        return v.isoformat() if isinstance(v, date) else v
 
 
 class SystemModel(BaseModel):

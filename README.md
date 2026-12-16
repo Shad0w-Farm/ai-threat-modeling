@@ -11,22 +11,30 @@ Groq, OpenRouter, Gemini, DeepSeek, Mistral, OpenAI…). LLM output is schema-va
 
 ## Quick start
 
+One command, on any machine with Docker (laptop, server, or a fork of this repo):
+
+```bash
+docker compose up -d        # or: make up
+```
+
+Open http://localhost:8000, pick an example, press **Analyze**, then **Analyze and save**. Saved
+analyses live in a Docker volume. Add HTTPS, Prometheus and Grafana with `make up-all`.
+
+Without Docker:
+
 ```bash
 pip install -e .
 aitm analyze src/aitm/examples/rag-support-agent.yaml            # Markdown report to stdout
 aitm analyze model.yaml -f sarif -o aitm.sarif --fail-on high    # CI gate (exit 1 on open high+)
 aitm describe "A chatbot that uses RAG over our docs and can call a refund tool"  # draft a model
-aitm serve --port 8000                                           # web UI + API
+AITM_DB_PATH=./aitm.db aitm serve --port 8000                    # web UI + API, with saving
 ```
 
-Or with Docker:
+**Try it without installing anything:** open [`docs/demo/index.html`](docs/demo/index.html) in a
+browser. It is an interactive demo and admin guide that works offline.
 
-```bash
-docker build -t aitm .
-docker run --rm -p 8000:8000 --read-only --cap-drop ALL aitm
-```
-
-Open http://localhost:8000, pick an example, press **Analyze**.
+**Running it for a team or a company?** Read the [admin guide](docs/ENTERPRISE.md): roles, single
+sign-on, HTTPS, Kubernetes, air-gapped installs, backups and upgrades.
 
 ## Model format
 
@@ -62,42 +70,66 @@ the keys each rule accepts). Full examples are in `src/aitm/examples/`.
 | GET | `/api/v1/rules`, `/api/v1/examples`, `/api/v1/info` | Catalog |
 | GET | `/healthz`, `/readyz`, `/metrics` | Operations |
 
-Set `AITM_API_KEYS=key1,key2` to require `X-API-Key` on `/api/*`.
+With [saving on](docs/ENTERPRISE.md#7-saved-analyses-retention-and-backups):
+
+| Method | Path | Role | Purpose |
+|---|---|---|---|
+| POST | `/api/v1/analyses` | analyst | Analyze and save; same body plus `name` |
+| GET | `/api/v1/analyses?q=&limit=&offset=` | viewer | List saved analyses |
+| GET | `/api/v1/analyses/{id}` | viewer | One saved analysis with its model and report |
+| GET | `/api/v1/analyses/{id}/report?format=` | viewer | Download its report |
+| DELETE | `/api/v1/analyses/{id}` | admin | Delete it |
+
+Authenticate with `X-API-Key: <key>` or `Authorization: Bearer <key>`, or sign in through your SSO
+proxy. Roles: `viewer` reads, `analyst` also analyzes and saves, `admin` also deletes.
 
 ## Configuration
 
+Common settings are below. The [full list](docs/ENTERPRISE.md#13-settings-reference) is in the admin
+guide, and `.env.example` has them all with comments. `aitm check-config` prints what is in effect.
+
 | Variable | Default | Meaning |
 |---|---|---|
-| `AITM_API_KEYS` | empty (open) | Comma-separated API keys |
+| `AITM_API_KEYS` | empty (open) | `name:role:key,...`; keys of 16+ characters |
+| `AITM_API_KEYS_FILE` | empty | Hashed keys from `aitm keygen` |
+| `AITM_REQUIRE_AUTH` | 0 | Refuse to start with no auth configured |
+| `AITM_AUTH_PROXY_HEADER`, `AITM_ROLE_MAP` | empty | Single sign-on through a reverse proxy |
+| `AITM_DB_PATH` | empty | SQLite file for saved analyses |
+| `AITM_RETENTION_DAYS` | 0 | Delete saved analyses older than this |
 | `AITM_RATE_LIMIT_PER_MIN` | 60 | Per-client requests per minute |
-| `AITM_MAX_BODY_BYTES` | 1048576 | Request size limit |
-| `AITM_TRUST_PROXY` | 0 | Trust `X-Forwarded-For` (only behind your ingress) |
-| `AITM_LLM_PROVIDER` | `none` | `openai-compatible` to enable the LLM layer |
+| `AITM_TRUST_PROXY` | 0 | Trust `X-Forwarded-For` and SSO headers (only behind your proxy) |
+| `AITM_LLM_PROVIDER` | `none` | `ollama` or another OpenAI-compatible name to enable the LLM layer |
 | `AITM_LLM_BASE_URL` | `http://localhost:11434/v1` | Any OpenAI-compatible base URL |
 | `AITM_LLM_MODEL` | `qwen2.5:3b` | Model name at that endpoint |
-| `AITM_LLM_API_KEY` | empty | Key for hosted providers |
-| `AITM_LLM_MAX_CALLS_PER_HOUR` | 60 | Hard budget on LLM calls |
+
+CLI for admins: `aitm keygen --name alice --role admin`, `aitm check-config`,
+`aitm db backup|restore|migrate`.
 
 ## Deploy
 
-- **Docker Compose** with Prometheus and Grafana: `deploy/compose/docker-compose.yml`
-  (`GRAFANA_ADMIN_PASSWORD=... docker compose -f deploy/compose/docker-compose.yml up -d --build`,
-  add `--profile llm` for a local Ollama).
-- **Kubernetes / Helm**: `helm install aitm deploy/helm/aitm -n aitm --create-namespace --set secrets.apiKeys=...`
-  (non-root, read-only root FS, NetworkPolicy, HPA, PDB, optional Ingress/ServiceMonitor/PrometheusRule).
+- **Docker Compose**: `compose.yaml` at the repository root, with `tls`, `monitoring` and `llm`
+  profiles. Settings come from `.env` (copy `.env.example`).
+- **Kubernetes / Helm**: `helm install aitm deploy/helm/aitm -n aitm --create-namespace --set secrets.existingSecret=<secret>`
+  (non-root, read-only root FS, NetworkPolicy, HPA, PDB, optional persistence with nightly backups,
+  SSO, Ingress, ServiceMonitor and PrometheusRule). Company example: `deploy/helm/aitm/values-enterprise.yaml`.
   Plain manifests: `deploy/k8s/aitm.yaml`.
+- **Air-gapped**: `scripts/airgap-bundle.sh` makes one tarball with the image, chart and wheels.
 - **CI**: GitHub Actions (`.github/workflows/ci.yml`) and GitLab CI (`.gitlab-ci.yml`) run lint, tests,
   Bandit, Semgrep, pip-audit, hadolint, Trivy, SBOM, Helm/kubeconform, and threat-model this repo.
   Images go to your private GHCR on pushes to main. Keyless signing is off by default because it writes to
   the public Sigstore log; set the repository variable `COSIGN_SIGN=true` to turn it on.
-  Use it in other repos with the composite action in `action.yml`.
+  Use it in other repos with the composite action in `action.yml`. Pushing a `v*` tag runs
+  `.github/workflows/release.yml`: multi-arch image, SBOM, Helm chart and wheels on a GitHub release.
 
 ## Docs
 
+- [Admin guide for teams and companies](docs/ENTERPRISE.md)
+- [Interactive demo and admin guide](docs/demo/index.html) (open the file in a browser)
 - [Design and self threat model](docs/DESIGN.md)
 - [Runbook](docs/RUNBOOK.md)
 - [LLM options and prices](docs/LLM-OPTIONS.md)
 - [Security scan results](reports/SECURITY-SCANS.md)
+- [Changelog](CHANGELOG.md), [security policy](SECURITY.md), [contributing](CONTRIBUTING.md)
 
 ## License
 

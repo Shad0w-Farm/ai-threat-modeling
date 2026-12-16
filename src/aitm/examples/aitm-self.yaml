@@ -9,14 +9,20 @@ trust_zones:
   - {id: llm_zone, name: LLM provider (local or hosted), trust: 4}
 components:
   - {id: analyst, name: Analyst browser, type: external_entity, trust_zone: internet, data: [internal],
-     controls: [api_key]}
+     controls: [sso, oidc, mfa]}
   - {id: ci, name: CI pipeline, type: external_entity, trust_zone: internet, controls: [api_key]}
 # residual risks: see accepted_risks below and docs/DESIGN.md
   - {id: ingress, name: Ingress (TLS), type: api_gateway, trust_zone: cluster, internet_facing: true,
      controls: [tls, rate_limiting, api_key, error_handling, authorization, logging, sbom, signed_images]}
+  - {id: sso, name: SSO proxy (oauth2-proxy), type: identity_provider, trust_zone: cluster,
+     controls: [tls, mfa, sso, logging, rate_limiting, least_privilege]}
   - {id: app, name: aitm API and UI, type: process, trust_zone: cluster,
-     controls: [api_key, input_validation, rate_limiting, error_handling, audit_logging, least_privilege,
-                dependency_scanning, sbom]}
+     controls: [api_key, authorization, input_validation, rate_limiting, error_handling, audit_logging,
+                least_privilege, dependency_scanning, sbom]}
+  - {id: db, name: SQLite on a persistent volume (saved analyses), type: data_store, trust_zone: cluster,
+     data: [internal],
+     controls: [access_control, encryption_at_rest, backup, audit_logging, retention, input_validation,
+                parameterized_queries]}
   - {id: llm, name: OpenAI-compatible LLM, type: llm, trust_zone: llm_zone,
      controls: [prompt_guard, output_validation, token_budget, no_secrets_in_prompt, model_provenance,
                 human_review]}
@@ -24,9 +30,11 @@ components:
      controls: [secrets_manager, access_control, encryption_at_rest, backup, audit_logging]}
   - {id: prometheus, name: Prometheus, type: process, trust_zone: cluster, controls: [least_privilege, sbom]}
 data_flows:
-  - {id: f_ui, source: analyst, target: ingress, protocol: https, data: [internal]}
-  - {id: f_ci, source: ci, target: ingress, protocol: https, data: [internal]}
+  - {id: f_ui, source: analyst, target: ingress, protocol: https, authenticated: true, data: [internal]}
+  - {id: f_ci, source: ci, target: ingress, protocol: https, authenticated: true, data: [internal]}
+  - {id: f_ing_sso, source: ingress, target: sso, protocol: http, data: [internal]}
   - {id: f_ing_app, source: ingress, target: app, protocol: http, data: [internal]}
+  - {id: f_app_db, source: app, target: db, protocol: file, data: [internal]}
   - {id: f_app_llm, source: app, target: llm, protocol: https, data: [internal]}
   - {id: f_llm_app, source: llm, target: app, protocol: https}
   - {id: f_secret, source: secrets, target: app, protocol: k8s-env, encrypted: true, data: [secrets]}
@@ -43,4 +51,13 @@ accepted_risks:
   - rule_id: STRIDE-I-04
     element_id: f_scrape
     reason: Metrics hold no secrets or user data and are scraped inside the cluster, restricted by NetworkPolicy.
+    owner: platform team
+  - rule_id: STRIDE-S-03
+    element_id: ci
+    reason: CI uses API keys, not mTLS. Keys are stored hashed, scoped to the analyst role (cannot delete), audited, rate limited and rotated; denied calls are logged.
+    owner: appsec
+    expires: 2027-12-31
+  - rule_id: STRIDE-I-04
+    element_id: f_app_db
+    reason: The database is a local file on the pod's own volume, not a network flow. Use an encrypted StorageClass for encryption at rest.
     owner: platform team

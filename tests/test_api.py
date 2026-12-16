@@ -6,6 +6,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from aitm.api import Settings, create_app
+from aitm.auth import AuthSettings
 
 from .conftest import EXAMPLES, FakeProvider
 
@@ -14,7 +15,8 @@ RAG_YAML = (EXAMPLES / "rag-support-agent.yaml").read_text()
 
 def make_client(**env) -> TestClient:
     s = Settings()
-    s.api_keys = env.get("api_keys", [])
+    s.auth = AuthSettings.from_env({"AITM_API_KEYS": ",".join(env.get("api_keys", [])), **env.get("auth_env", {})})
+    s.db_path = env.get("db_path", "")
     s.rate_per_min = env.get("rate", 1000)
     s.max_body = env.get("max_body", 1024 * 1024)
     s.trust_proxy = env.get("trust_proxy", False)
@@ -152,11 +154,11 @@ def test_llm_enrichment_through_api():
 
 
 def test_api_key_required():
-    c = make_client(api_keys=["s3cret"])
+    c = make_client(api_keys=["s3cret-key-0123456789"])
     assert c.get("/healthz").status_code == 200  # probes stay open
     assert c.get("/api/v1/info").status_code == 401
     assert c.get("/api/v1/info", headers={"x-api-key": "wrong"}).status_code == 401
-    assert c.get("/api/v1/info", headers={"x-api-key": "s3cret"}).json()["auth_required"] is True
+    assert c.get("/api/v1/info", headers={"x-api-key": "s3cret-key-0123456789"}).json()["auth_required"] is True
     assert c.get("/").status_code == 200  # UI shell loads; it asks for the key
 
 

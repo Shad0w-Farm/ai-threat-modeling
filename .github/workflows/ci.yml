@@ -25,9 +25,11 @@ jobs:
         with: { python-version: "3.13", cache: pip }
       - run: pip install -e '.[dev]'
       - name: Lint
-        run: ruff check src tests && ruff format --check src tests
+        run: ruff check src tests scripts && ruff format --check src tests scripts
       - name: Unit and API tests
         run: pytest --junitxml=reports/junit.xml --cov-report=xml:reports/coverage.xml
+      - name: Demo page is up to date
+        run: python scripts/build_demo.py && git diff --exit-code docs/demo/index.html
       - uses: actions/upload-artifact@v4
         if: always()
         with: { name: test-reports, path: reports/ }
@@ -123,11 +125,15 @@ jobs:
       - uses: azure/setup-helm@v4
       - name: Helm lint and render
         run: |
-          helm lint deploy/helm/aitm
-          helm template aitm deploy/helm/aitm > rendered.yaml
+          helm lint --strict deploy/helm/aitm --set secrets.existingSecret=aitm-secrets
+          helm lint --strict deploy/helm/aitm -f deploy/helm/aitm/values-enterprise.yaml
+          helm template aitm deploy/helm/aitm -n aitm --set secrets.existingSecret=aitm-secrets > rendered.yaml
+          helm template aitm deploy/helm/aitm -n aitm -f deploy/helm/aitm/values-enterprise.yaml > rendered-enterprise.yaml
+          # guard rails must refuse unsafe combinations
+          ! helm template aitm deploy/helm/aitm > /dev/null 2>&1
       - name: Validate manifests (kubeconform)
         run: |
           curl -sSL https://github.com/yannh/kubeconform/releases/download/v0.7.0/kubeconform-linux-amd64.tar.gz | tar xz
-          ./kubeconform -strict -summary -ignore-missing-schemas rendered.yaml deploy/k8s/*.yaml
+          ./kubeconform -strict -summary -ignore-missing-schemas rendered.yaml rendered-enterprise.yaml deploy/k8s/*.yaml
       - name: Misconfiguration scan (Trivy config)
-        run: docker run --rm -v /var/run/docker.sock:/var/run/docker.sock -v "$PWD:/work" -w /work aquasec/trivy:0.77.0 config --severity HIGH,CRITICAL --exit-code 1 deploy
+        run: docker run --rm -v /var/run/docker.sock:/var/run/docker.sock -v "$PWD:/work" -w /work aquasec/trivy:0.77.0 config --helm-set secrets.existingSecret=x --severity HIGH,CRITICAL --exit-code 1 deploy

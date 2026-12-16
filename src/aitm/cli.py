@@ -4,6 +4,9 @@ aitm analyze model.yaml --format markdown -o threat-model.md
 aitm analyze model.yaml --format sarif -o aitm.sarif --fail-on high
 aitm describe "React app calling a FastAPI backend with Postgres and an LLM" > model.yaml
 aitm serve --port 8000
+aitm keygen --name ci --role analyst          # new API key + hashed entry for AITM_API_KEYS_FILE
+aitm check-config                             # validate env settings before deploying
+aitm db backup /backups/aitm-$(date +%F).db   # online backup when AITM_DB_PATH is set
 """
 
 from __future__ import annotations
@@ -92,6 +95,77 @@ def cmd_describe(a: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_keygen(a: argparse.Namespace) -> int:
+    from aitm.auth import ROLES, hash_key, new_key
+
+    if a.role not in ROLES:  # pragma: no cover - argparse already restricts this
+        return 2
+    key = new_key()
+    print(f"# API key for '{a.name}' (role {a.role}). Shown once: give it to the client, do not commit it.")
+    print(f"# {key}")
+    print("# Add this entry to the file referenced by AITM_API_KEYS_FILE:")
+    print(yaml.safe_dump([{"name": a.name, "role": a.role, "sha256": hash_key(key)}], sort_keys=False).rstrip())
+    return 0
+
+
+def cmd_check_config(_: argparse.Namespace) -> int:
+    from aitm.api import Settings
+    from aitm.auth import AuthConfigError
+    from aitm.store import Store, StoreError
+
+    try:
+        s = Settings()
+    except (AuthConfigError, ValueError) as exc:
+        print(f"config error: {exc}", file=sys.stderr)
+        return 2
+    a = s.auth
+    print(
+        f"auth: {'enabled' if a.enabled else 'OFF (everyone is admin)'}; api keys: {len(a.keys)}; "
+        f"sso header: {a.proxy_header or '-'}; trust proxy: {a.trust_proxy}"
+    )
+    print(f"rate limit: {s.rate_per_min}/min per client; max body: {s.max_body} bytes")
+    print(f"llm: {s.llm.provider} ({s.llm.model if s.llm.provider != 'none' else 'rules only'})")
+    if s.db_path:
+        try:
+            st = Store(s.db_path, s.retention_days)
+            print(f"storage: {s.db_path} (schema v{st.version()}, {st.count()} analyses)")
+            st.close()
+        except (StoreError, OSError) as exc:
+            print(f"config error: database: {exc}", file=sys.stderr)
+            return 2
+    else:
+        print("storage: off (stateless)")
+    return 0
+
+
+def cmd_db(a: argparse.Namespace) -> int:
+    import os
+
+    from aitm.store import Store, StoreError, restore
+
+    path = a.db or os.environ.get("AITM_DB_PATH", "")
+    if not path:
+        print("error: set AITM_DB_PATH or pass --db", file=sys.stderr)
+        return 2
+    try:
+        if a.action == "backup":
+            st = Store(path)
+            out = st.backup(a.file)
+            st.close()
+            print(f"backup written to {out}")
+        elif a.action == "restore":
+            restore(a.file, path)
+            print(f"restored {a.file} into {path}; start the app to apply any migrations")
+        else:
+            st = Store(path)
+            print(f"database {path} is at schema v{st.version()}")
+            st.close()
+    except (StoreError, OSError) as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 2
+    return 0
+
+
 def cmd_serve(a: argparse.Namespace) -> int:  # pragma: no cover - thin wrapper
     import uvicorn
 
@@ -132,7 +206,23 @@ def main(argv: list[str] | None = None) -> int:
     sv.add_argument("--port", type=int, default=8000)
     sv.set_defaults(func=cmd_serve)
 
+    kg = sub.add_parser("keygen", help="create an API key and its hashed config entry")
+    kg.add_argument("--name", required=True)
+    kg.add_argument("--role", choices=["viewer", "analyst", "admin"], default="analyst")
+    kg.set_defaults(func=cmd_keygen)
+
+    cc = sub.add_parser("check-config", help="validate the AITM_* environment settings")
+    cc.set_defaults(func=cmd_check_config)
+
+    db = sub.add_parser("db", help="database maintenance (when AITM_DB_PATH is set)")
+    db.add_argument("action", choices=["backup", "restore", "migrate"])
+    db.add_argument("file", nargs="?", help="backup file (for backup and restore)")
+    db.add_argument("--db", help="database path (default: AITM_DB_PATH)")
+    db.set_defaults(func=cmd_db)
+
     a = p.parse_args(argv)
+    if a.cmd == "db" and a.action in {"backup", "restore"} and not a.file:
+        p.error(f"db {a.action} needs a file")
     return a.func(a)
 
 

@@ -10,3 +10,9 @@ dist/
 reports/tmp/
 .env
 reports/tmp-*
+config/*
+!config/README.md
+airgap/
+*.tar
+*.tgz
+backups/

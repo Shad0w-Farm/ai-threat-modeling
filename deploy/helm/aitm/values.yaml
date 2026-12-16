@@ -7,21 +7,48 @@ image:
 imagePullSecrets: []
 
 config:
+  requireAuth: true      # refuse to start without API keys or SSO configured
+  logLevel: INFO
   rateLimitPerMin: 60
   maxBodyBytes: 1048576
   trustProxy: false   # set true only behind an ingress that sets X-Forwarded-For
+  # Single sign-on through your ingress / oauth2-proxy (needs trustProxy: true)
+  sso:
+    userHeader: ""        # e.g. X-Forwarded-Email (or X-Auth-Request-Email)
+    groupsHeader: ""      # e.g. X-Forwarded-Groups
+    roleMap: ""           # e.g. "secops=admin,engineering=analyst"
+    defaultRole: viewer
+  apiKeyDefaultRole: analyst
   llm:
-    provider: none    # none | openai-compatible
+    provider: none    # none | ollama | openai_compatible (any OpenAI-style API)
     baseUrl: http://ollama:11434/v1
     model: qwen2.5:3b
     maxCallsPerHour: 60
-    timeoutSeconds: 60
+    timeoutSeconds: 120
 
-# API keys and the LLM key come from a Secret. Prefer existingSecret (managed outside Helm).
+# API keys and the LLM key come from a Secret. Prefer existingSecret (managed outside Helm,
+# e.g. External Secrets, Sealed Secrets or Vault).
 secrets:
   existingSecret: ""   # keys: AITM_API_KEYS, AITM_LLM_API_KEY
-  apiKeys: ""          # comma separated; only used when existingSecret is empty
+  apiKeys: ""          # "name:role:key,..."; only used when existingSecret is empty
   llmApiKey: ""
+  # Hashed keys file (output of `aitm keygen`), mounted at /etc/aitm/keys.yaml.
+  # Name of an existing Secret with a "keys.yaml" entry.
+  keysFileSecret: ""
+
+# Saved analyses in SQLite on a PersistentVolume. SQLite has one writer, so this runs ONE replica
+# (autoscaling must be off). Leave disabled for a stateless, horizontally scaled service.
+persistence:
+  enabled: false
+  size: 1Gi
+  storageClass: ""
+  accessMode: ReadWriteOnce
+  existingClaim: ""
+  retentionDays: 0       # 0 = keep forever
+  backup:
+    enabled: false       # nightly CronJob: online backup to the same volume, keeps the newest N
+    schedule: "15 2 * * *"
+    keep: 7
 
 service:
   type: ClusterIP

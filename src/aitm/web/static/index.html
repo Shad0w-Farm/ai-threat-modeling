@@ -23,6 +23,7 @@
     <div class="tabs" role="tablist">
       <button class="tab active" data-tab="yaml" role="tab">Model (YAML)</button>
       <button class="tab" data-tab="describe" role="tab">Describe in words</button>
+      <button class="tab hidden" data-tab="saved" role="tab" id="tab-saved">Saved</button>
       <button class="tab" data-tab="settings" role="tab">Settings</button>
     </div>
 
@@ -33,6 +34,7 @@
       <textarea id="yaml" spellcheck="false" aria-label="System model YAML"></textarea>
       <div class="row">
         <label class="check"><input type="checkbox" id="use-llm"> Add LLM-suggested threats</label>
+        <button id="save" class="hidden" title="Analyze and keep the result on the server">Analyze and save</button>
         <button id="analyze" class="primary">Analyze</button>
       </div>
       <details class="help">
@@ -56,10 +58,19 @@
       <p class="muted">The draft goes into the YAML tab for you to check and edit.</p>
     </div>
 
+    <div class="tabpane hidden" id="pane-saved">
+      <div class="row">
+        <input id="saved-q" placeholder="Search saved analyses…" aria-label="Search saved analyses">
+        <button id="saved-refresh">Refresh</button>
+      </div>
+      <div id="saved-list"></div>
+    </div>
+
     <div class="tabpane hidden" id="pane-settings">
       <label class="row">API key (only if the server requires one)
         <input type="password" id="api-key" autocomplete="off">
       </label>
+      <div class="row"><button id="connect">Connect</button><span id="whoami" class="muted"></span></div>
       <p class="muted">The key is kept in this tab's memory only and sent as the X-API-Key header.</p>
     </div>
   </section>

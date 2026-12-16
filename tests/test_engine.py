@@ -243,3 +243,11 @@ def test_accepted_risk_shows_in_markdown():
 
     md = to_markdown(analyze(SystemModel.model_validate(_accept())))
     assert "## Accepted risks" in md and "Behind a CDN" in md
+
+
+def test_accepted_risk_unquoted_yaml_date():
+    import yaml
+
+    raw = yaml.safe_dump(_accept(expires="2030-01-01")).replace("'2030-01-01'", "2030-01-01")
+    m = SystemModel.model_validate(yaml.safe_load(raw))
+    assert m.accepted_risks[0].expires == "2030-01-01"

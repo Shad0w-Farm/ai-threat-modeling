@@ -34,7 +34,8 @@ trivy-fs-config:
   image: { name: aquasec/trivy:latest, entrypoint: [""] }
   script:
     - trivy fs --scanners vuln,secret --exit-code 1 --severity HIGH,CRITICAL --ignore-unfixed .
-    - trivy config --exit-code 1 --severity HIGH,CRITICAL Dockerfile deploy
+    - trivy config --exit-code 1 --severity HIGH,CRITICAL --skip-dirs deploy .
+    - trivy config --helm-set secrets.existingSecret=x --exit-code 1 --severity HIGH,CRITICAL deploy
 
 container:
   stage: build
@@ -51,8 +52,9 @@ helm:
   stage: scan
   image: { name: alpine/helm:3.18.4, entrypoint: [""] }
   script:
-    - helm lint deploy/helm/aitm
-    - helm template aitm deploy/helm/aitm > rendered.yaml
+    - helm lint --strict deploy/helm/aitm --set secrets.existingSecret=aitm-secrets
+    - helm lint --strict deploy/helm/aitm -f deploy/helm/aitm/values-enterprise.yaml
+    - helm template aitm deploy/helm/aitm -n aitm --set secrets.existingSecret=aitm-secrets > rendered.yaml
   artifacts: { paths: [rendered.yaml] }
 
 threat-model:

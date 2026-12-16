@@ -1,7 +1,7 @@
 "use strict";
 (() => {
   const byId = (id) => document.getElementById(id);
-  const state = { report: null, apiKey: "" };
+  const state = { report: null, apiKey: "", info: null, examplesLoaded: false };
   const SEV = ["critical", "high", "medium", "low", "info"];
 
   if (window.mermaid) {
@@ -55,12 +55,23 @@
   byId("api-key").addEventListener("input", (e) => { state.apiKey = e.target.value.trim(); });
 
   // ---------------------------------------------------------------- init
+  const canAnalyze = () => state.info && state.info.user.role !== "viewer";
+
   async function init() {
+    showError(null);
     try {
-      const info = await api("/api/v1/info");
-      byId("status").textContent = `v${info.version} · ${info.rules} rules · LLM: ${info.llm.enabled ? info.llm.model : "off"}`;
+      const info = state.info = await api("/api/v1/info");
+      byId("status").textContent = `v${info.version} · ${info.rules} rules · LLM: ${info.llm.enabled ? info.llm.model : "off"}` +
+        (info.auth_required ? ` · ${info.user.name} (${info.user.role})` : "");
+      byId("whoami").textContent = `Signed in as ${info.user.name}, role ${info.user.role}`;
       byId("use-llm").disabled = byId("describe-llm").disabled = !info.llm.enabled;
+      byId("analyze").disabled = byId("describe").disabled = !canAnalyze();
+      byId("save").classList.toggle("hidden", !(info.storage && canAnalyze()));
+      byId("tab-saved").classList.toggle("hidden", !info.storage);
+      if (info.storage) loadSaved();
+      if (state.examplesLoaded) return;
       const ex = await api("/api/v1/examples");
+      state.examplesLoaded = true;
       const sel = byId("example");
       sel.append(el("option", { value: "", text: "— choose —" }));
       ex.forEach((e, i) => sel.append(el("option", { value: String(i), text: e.name })));
@@ -69,7 +80,7 @@
       if (pick >= 0) { sel.value = String(pick); byId("yaml").value = ex[pick].yaml; }
     } catch (err) {
       byId("status").textContent = "not connected";
-      if (String(err.message).startsWith("401")) showError("This server needs an API key: add it under Settings, then reload examples by pressing Analyze.");
+      if (String(err.message).startsWith("401")) showError("This server needs an API key or single sign-on. Add your key under Settings and press Connect.");
       else showError(err);
     }
   }
@@ -97,6 +108,60 @@
       document.querySelector('.tab[data-tab="yaml"]').click();
     } catch (err) { showError(err); } finally { busy(btn, false); }
   });
+
+  byId("connect").addEventListener("click", init);
+
+  // ---------------------------------------------------------------- saved analyses
+  byId("save").addEventListener("click", async () => {
+    showError(null);
+    const btn = byId("save");
+    busy(btn, true);
+    try {
+      const out = await api("/api/v1/analyses", { method: "POST",
+        body: JSON.stringify({ model_yaml: byId("yaml").value, use_llm: byId("use-llm").checked }) });
+      state.report = out.report;
+      render();
+      loadSaved();
+    } catch (err) { showError(err); } finally { busy(btn, false); }
+  });
+
+  async function loadSaved() {
+    try {
+      const q = encodeURIComponent(byId("saved-q").value.trim());
+      const out = await api(`/api/v1/analyses?limit=100&q=${q}`);
+      const list = byId("saved-list");
+      if (!out.items.length) { list.replaceChildren(el("p", { class: "muted", text: "Nothing saved yet." })); return; }
+      const rows = out.items.map((it) => {
+        const open = el("button", { text: "Open" });
+        open.addEventListener("click", async () => {
+          try {
+            const rec = await api(`/api/v1/analyses/${encodeURIComponent(it.id)}`);
+            state.report = rec.report;
+            render();
+          } catch (err) { showError(err); }
+        });
+        const cells = [
+          el("td", {}, el("strong", { text: it.name }), el("div", { class: "muted", text: `${it.created_at} · ${it.created_by}` })),
+          el("td", { text: `${it.open}/${it.total} open` }),
+          el("td", { text: `risk ${it.risk_score}` }),
+          el("td", {}, open),
+        ];
+        if (state.info && state.info.user.role === "admin") {
+          const del = el("button", { text: "Delete", class: "danger" });
+          del.addEventListener("click", async () => {
+            if (!window.confirm(`Delete "${it.name}"? This cannot be undone.`)) return;
+            try { await api(`/api/v1/analyses/${encodeURIComponent(it.id)}`, { method: "DELETE" }); loadSaved(); }
+            catch (err) { showError(err); }
+          });
+          cells.push(el("td", {}, del));
+        }
+        return el("tr", {}, ...cells);
+      });
+      list.replaceChildren(el("table", { class: "saved" }, el("tbody", {}, ...rows)));
+    } catch (err) { showError(err); }
+  }
+  byId("saved-refresh").addEventListener("click", loadSaved);
+  byId("saved-q").addEventListener("keydown", (e) => { if (e.key === "Enter") loadSaved(); });
 
   // ---------------------------------------------------------------- render
   function render() {

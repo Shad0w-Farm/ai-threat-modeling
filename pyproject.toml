@@ -4,11 +4,11 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "aitm"
-version = "0.1.0"
+version = "0.2.0"
 description = "AI Threat Modeling: STRIDE, OWASP LLM Top 10 and LINDDUN threat models from architecture-as-code, with an optional pluggable LLM."
 readme = "README.md"
 requires-python = ">=3.11"
-license = { text = "Apache-2.0" }
+license = { text = "MIT" }
 dependencies = [
   "fastapi>=0.115",
   "uvicorn[standard]>=0.30",

@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import hmac
 import logging
 import os
 import threading
@@ -21,6 +20,7 @@ from prometheus_client import CONTENT_TYPE_LATEST, generate_latest
 from pydantic import BaseModel, Field, ValidationError
 
 from aitm import __version__
+from aitm.auth import Authenticator, AuthSettings, Principal
 from aitm.describe import describe_to_model
 from aitm.engine import RULES, build_report, run_rules
 from aitm.export import to_markdown, to_sarif
@@ -28,8 +28,10 @@ from aitm.llm import LLMError, LLMSettings, assist, build_provider
 from aitm.logging_setup import request_id_var, setup_logging
 from aitm.metrics import ANALYSES, LATENCY, LLM_ENABLED, OPEN_CRITICAL, RATE_LIMITED, REQUESTS, THREATS_FOUND
 from aitm.models import SystemModel, ThreatReport
+from aitm.store import Store, StoreError
 
 log = logging.getLogger("aitm")
+audit = logging.getLogger("aitm.audit")
 
 STATIC_DIR = Path(str(resources.files("aitm") / "web" / "static"))
 EXAMPLES_DIR = Path(str(resources.files("aitm") / "examples"))
@@ -39,7 +41,9 @@ FRAMEWORKS = {"STRIDE", "OWASP-LLM", "LINDDUN"}
 class Settings:
     def __init__(self) -> None:
         env = os.environ
-        self.api_keys = [k.strip() for k in env.get("AITM_API_KEYS", "").split(",") if k.strip()]
+        self.auth = AuthSettings.from_env(env)
+        self.db_path = env.get("AITM_DB_PATH", "")
+        self.retention_days = int(env.get("AITM_RETENTION_DAYS", "0"))
         self.rate_per_min = int(env.get("AITM_RATE_LIMIT_PER_MIN", "60"))
         self.max_body = int(env.get("AITM_MAX_BODY_BYTES", str(1024 * 1024)))
         self.trust_proxy = env.get("AITM_TRUST_PROXY", "0") == "1"
@@ -77,6 +81,10 @@ class AnalyzeRequest(BaseModel):
     frameworks: list[Literal["STRIDE", "OWASP-LLM", "LINDDUN"]] | None = None
 
 
+class SaveRequest(AnalyzeRequest):
+    name: str | None = Field(None, max_length=200, description="label for the saved analysis (defaults to model name)")
+
+
 class DescribeRequest(BaseModel):
     text: str = Field(..., min_length=10, max_length=20000)
     name: str | None = Field(None, max_length=200)
@@ -105,12 +113,17 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     setup_logging()
     settings = settings or Settings()
     provider = build_provider(settings.llm)
+    auth = Authenticator(settings.auth)
+    store = Store(settings.db_path, settings.retention_days) if settings.db_path else None
+    if not settings.auth.enabled:
+        log.warning("no authentication configured: every caller has full access (set AITM_API_KEYS for shared use)")
     LLM_ENABLED.set(1 if provider else 0)
     limiter = RateLimiter(settings.rate_per_min)
 
     app = FastAPI(title="AI Threat Modeling", version=__version__, docs_url="/docs", redoc_url=None)
     app.state.settings = settings
     app.state.provider = provider
+    app.state.store = store
 
     @app.middleware("http")
     async def frame(request: Request, call_next):  # noqa: ANN001
@@ -164,16 +177,30 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                     "status": response.status_code,
                     "duration_ms": round(dur * 1000, 1),
                     "client": client,
+                    "user": getattr(request.state, "principal", None) and request.state.principal.name,
                 },
             )
         return response
 
-    def require_key(request: Request) -> None:
-        if not settings.api_keys:
-            return
-        given = request.headers.get("x-api-key", "")
-        if not any(hmac.compare_digest(given.encode(), k.encode()) for k in settings.api_keys):
-            raise HTTPException(401, "missing or invalid X-API-Key", headers={"WWW-Authenticate": "ApiKey"})
+    def require(role: str):  # noqa: ANN202
+        def dep(request: Request) -> Principal:
+            who = auth.identify(request.headers)
+            if who is None:
+                raise HTTPException(401, "missing or invalid credentials", headers={"WWW-Authenticate": "ApiKey"})
+            request.state.principal = who
+            if not who.can(role):
+                audit.warning(
+                    "denied", extra={"user": who.name, "role": who.role, "needs": role, "path": request.url.path}
+                )
+                raise HTTPException(403, f"this needs the '{role}' role; you have '{who.role}'")
+            return who
+
+        return dep
+
+    def need_store() -> Store:
+        if store is None:
+            raise HTTPException(404, "saving analyses is not enabled on this server (set AITM_DB_PATH)")
+        return store
 
     def llm_or_error(wanted: bool):  # noqa: ANN202
         if not wanted:
@@ -188,28 +215,40 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         return {"status": "ok"}
 
     @app.get("/readyz", include_in_schema=False)
-    def readyz() -> dict:
-        # the engine is in-process; ready once rules are loaded
-        return {"status": "ready", "rules": len(RULES), "llm": provider.model if provider else None}
+    def readyz() -> Response:
+        # the engine is in-process; ready once rules are loaded and the database (if any) answers
+        if store is not None and not store.ping():
+            return JSONResponse({"status": "not ready", "reason": "database"}, status_code=503)
+        return JSONResponse(
+            {
+                "status": "ready",
+                "rules": len(RULES),
+                "llm": provider.model if provider else None,
+                "storage": store is not None,
+            }
+        )
 
     @app.get("/metrics", include_in_schema=False)
     def metrics() -> Response:
         return Response(generate_latest(), media_type=CONTENT_TYPE_LATEST)
 
     # ------------------------------------------------------------------ API
-    api = [Depends(require_key)]
+    viewer = [Depends(require("viewer"))]
+    analyst = [Depends(require("analyst"))]
 
-    @app.get("/api/v1/info", dependencies=api)
-    def info() -> dict:
+    @app.get("/api/v1/info")
+    def info(who: Principal = Depends(require("viewer"))) -> dict:  # noqa: B008
         return {
             "version": __version__,
             "rules": len(RULES),
             "frameworks": sorted(FRAMEWORKS),
             "llm": {"enabled": provider is not None, "model": provider.model if provider else None},
-            "auth_required": bool(settings.api_keys),
+            "auth_required": settings.auth.enabled,
+            "storage": store is not None,
+            "user": {"name": who.name, "role": who.role, "method": who.method},
         }
 
-    @app.get("/api/v1/rules", dependencies=api)
+    @app.get("/api/v1/rules", dependencies=viewer)
     def rules() -> list[dict]:
         return [
             {
@@ -225,7 +264,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             for r in RULES
         ]
 
-    @app.get("/api/v1/examples", dependencies=api)
+    @app.get("/api/v1/examples", dependencies=viewer)
     def examples() -> list[dict]:
         out = []
         for p in sorted(EXAMPLES_DIR.glob("*.yaml")):
@@ -233,7 +272,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             out.append({"id": p.stem, "name": (yaml.safe_load(text) or {}).get("name", p.stem), "yaml": text})
         return out
 
-    @app.post("/api/v1/analyze", dependencies=api)
+    @app.post("/api/v1/analyze", dependencies=analyst)
     def analyze_ep(req: AnalyzeRequest) -> ThreatReport:
         model = parse_model(req)
         llm = llm_or_error(req.use_llm)
@@ -254,16 +293,58 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         )
         return report
 
-    @app.post("/api/v1/report", dependencies=api, response_model=None)
+    @app.post("/api/v1/report", dependencies=analyst, response_model=None)
     def report_ep(req: AnalyzeRequest, format: Literal["markdown", "sarif", "json"] = "markdown") -> Response:
-        report = analyze_ep(req)
+        return render(analyze_ep(req), format)
+
+    def render(report: ThreatReport, format: str) -> Response:
         if format == "markdown":
             return PlainTextResponse(to_markdown(report), media_type="text/markdown; charset=utf-8")
         if format == "sarif":
             return JSONResponse(to_sarif(report))
         return JSONResponse(report.model_dump(mode="json"))
 
-    @app.post("/api/v1/describe", dependencies=api)
+    # ------------------------------------------------------------------ saved analyses (optional)
+    @app.post("/api/v1/analyses", status_code=201)
+    def save_ep(req: SaveRequest, who: Principal = Depends(require("analyst"))) -> dict:  # noqa: B008
+        db = need_store()
+        model = parse_model(req)
+        report = analyze_ep(req)
+        try:
+            rec = db.save(req.name or model.name, model.model_dump(mode="json", exclude_none=True), report, who.name)
+        except StoreError as exc:  # pragma: no cover - disk errors
+            log.error("save failed: %s", exc)
+            raise HTTPException(503, "could not save the analysis") from exc
+        audit.info("analysis.saved", extra={"user": who.name, "id": rec["id"], "label": rec["name"]})
+        return {**rec, "report": report.model_dump(mode="json")}
+
+    @app.get("/api/v1/analyses", dependencies=viewer)
+    def list_ep(limit: int = 50, offset: int = 0, q: str = "") -> dict:
+        db = need_store()
+        return {"items": db.list(limit, offset, q[:100]), "total": db.count()}
+
+    @app.get("/api/v1/analyses/{rid}", dependencies=viewer)
+    def get_ep(rid: str) -> dict:
+        rec = need_store().get(rid) if rid.isalnum() else None
+        if rec is None:
+            raise HTTPException(404, "no such analysis")
+        return rec
+
+    @app.get("/api/v1/analyses/{rid}/report", dependencies=viewer, response_model=None)
+    def get_report_ep(rid: str, format: Literal["markdown", "sarif", "json"] = "markdown") -> Response:
+        report = need_store().report(rid) if rid.isalnum() else None
+        if report is None:
+            raise HTTPException(404, "no such analysis")
+        return render(report, format)
+
+    @app.delete("/api/v1/analyses/{rid}", status_code=204, response_model=None)
+    def delete_ep(rid: str, who: Principal = Depends(require("admin"))) -> Response:  # noqa: B008
+        if not (rid.isalnum() and need_store().delete(rid)):
+            raise HTTPException(404, "no such analysis")
+        audit.info("analysis.deleted", extra={"user": who.name, "id": rid})
+        return Response(status_code=204)
+
+    @app.post("/api/v1/describe", dependencies=analyst)
     def describe_ep(req: DescribeRequest) -> dict:
         llm = llm_or_error(req.use_llm)
         source = "heuristic"
