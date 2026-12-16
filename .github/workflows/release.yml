@@ -64,7 +64,7 @@ jobs:
           docker run --rm -v "$PWD:/out" aquasec/trivy:0.77.0 image --format cyclonedx \
             -o /out/aitm-sbom.cdx.json "$IMG@${{ steps.build.outputs.digest }}"
 
-      - uses: azure/setup-helm@v4
+      - uses: azure/setup-helm@v5
       - name: Package the Helm chart
         run: |
           # the chart's default image tag is its appVersion, which the build above pushed
