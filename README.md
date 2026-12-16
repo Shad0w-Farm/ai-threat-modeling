@@ -56,7 +56,7 @@ the keys each rule accepts). Full examples are in `src/aitm/examples/`.
 
 | Method | Path | Purpose |
 |---|---|---|
-| POST | `/api/v1/analyze` | `{"model": {...}}` or `{"model_text": "<yaml>"}`, optional `frameworks`, `use_llm` |
+| POST | `/api/v1/analyze` | `{"model": {...}}` or `{"model_yaml": "<yaml text>"}`, optional `frameworks`, `use_llm` |
 | POST | `/api/v1/report?format=markdown\|sarif\|json` | Same body, returns a file |
 | POST | `/api/v1/describe` | `{"text": "..."}` → draft model |
 | GET | `/api/v1/rules`, `/api/v1/examples`, `/api/v1/info` | Catalog |

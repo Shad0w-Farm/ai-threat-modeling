@@ -44,7 +44,7 @@ jobs:
       - name: Semgrep (SAST + secrets)
         run: semgrep scan --metrics=off --error --config p/python --config p/javascript --config p/secrets --config p/dockerfile --exclude-rule python.lang.maintainability.useless-inner-function.useless-inner-function --exclude-rule dockerfile.best-practice.missing-image-version.missing-image-version src Dockerfile
       - name: pip-audit (SCA, runtime dependencies)
-        run: pip-audit --strict --desc .   # runtime deps from pyproject, not the scanners
+        run: pip-audit --strict --desc on .   # runtime deps from pyproject, not the scanners
 
   threat-model:
     # threat modeling as code: this repo models itself and fails on open critical threats
@@ -85,20 +85,9 @@ jobs:
         uses: hadolint/hadolint-action@v3.1.0
         with: { dockerfile: Dockerfile }
       - name: Trivy image scan (fail on fixable HIGH/CRITICAL)
-        uses: aquasecurity/trivy-action@0.28.0
-        with:
-          image-ref: aitm:ci
-          severity: HIGH,CRITICAL
-          ignore-unfixed: true
-          exit-code: "1"
-          scanners: vuln,secret
+        run: docker run --rm -v /var/run/docker.sock:/var/run/docker.sock -v "$PWD:/work" -w /work aquasec/trivy:0.77.0 image --scanners vuln,secret --severity HIGH,CRITICAL --ignore-unfixed --exit-code 1 aitm:ci
       - name: SBOM (CycloneDX)
-        uses: aquasecurity/trivy-action@0.28.0
-        with:
-          image-ref: aitm:ci
-          format: cyclonedx
-          output: sbom.cdx.json
-          scan-type: image
+        run: docker run --rm -v /var/run/docker.sock:/var/run/docker.sock -v "$PWD:/work" -w /work aquasec/trivy:0.77.0 image --format cyclonedx --output sbom.cdx.json aitm:ci
       - uses: actions/upload-artifact@v4
         with: { name: sbom, path: sbom.cdx.json }
       - name: Smoke test the container
@@ -106,7 +95,8 @@ jobs:
           docker run -d --name aitm --read-only --tmpfs /tmp --cap-drop ALL -p 8000:8000 aitm:ci
           for i in $(seq 1 20); do curl -fsS localhost:8000/readyz && break; sleep 1; done
           curl -fsS -X POST localhost:8000/api/v1/analyze -H 'content-type: application/json' \
-            --data "$(python3 -c 'import json;print(json.dumps({"model_yaml":open("threatmodels/aitm.yaml").read()}))')" | head -c 300
+            --data "$(python3 -c 'import json;print(json.dumps({"model_yaml":open("threatmodels/aitm.yaml").read()}))')" -o smoke.json
+          python3 -c 'import json;d=json.load(open("smoke.json"));print(d["summary"]);assert d["summary"]["total"]>0'
       - name: Push to GHCR and sign
         if: github.event_name == 'push'
         env:
@@ -138,9 +128,4 @@ jobs:
           curl -sSL https://github.com/yannh/kubeconform/releases/download/v0.7.0/kubeconform-linux-amd64.tar.gz | tar xz
           ./kubeconform -strict -summary -ignore-missing-schemas rendered.yaml deploy/k8s/*.yaml
       - name: Misconfiguration scan (Trivy config)
-        uses: aquasecurity/trivy-action@0.28.0
-        with:
-          scan-type: config
-          scan-ref: deploy
-          severity: HIGH,CRITICAL
-          exit-code: "1"
+        run: docker run --rm -v /var/run/docker.sock:/var/run/docker.sock -v "$PWD:/work" -w /work aquasec/trivy:0.77.0 config --severity HIGH,CRITICAL --exit-code 1 deploy
