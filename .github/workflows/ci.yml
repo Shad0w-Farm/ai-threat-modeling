@@ -1,0 +1,146 @@
+name: ci
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  IMAGE: ghcr.io/${{ github.repository }}
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.13", cache: pip }
+      - run: pip install -e '.[dev]'
+      - name: Lint
+        run: ruff check src tests && ruff format --check src tests
+      - name: Unit and API tests
+        run: pytest --junitxml=reports/junit.xml --cov-report=xml:reports/coverage.xml
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: test-reports, path: reports/ }
+
+  sast:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.13", cache: pip }
+      - run: pip install -e . bandit pip-audit semgrep
+      - name: Bandit (Python SAST)
+        run: bandit -r src -c pyproject.toml
+      - name: Semgrep (SAST + secrets)
+        run: semgrep scan --metrics=off --error --config p/python --config p/javascript --config p/secrets --config p/dockerfile --exclude-rule python.lang.maintainability.useless-inner-function.useless-inner-function --exclude-rule dockerfile.best-practice.missing-image-version.missing-image-version src Dockerfile
+      - name: pip-audit (SCA, runtime dependencies)
+        run: pip-audit --strict --desc .   # runtime deps from pyproject, not the scanners
+
+  threat-model:
+    # threat modeling as code: this repo models itself and fails on open critical threats
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.13" }
+      - run: pip install .
+      - run: |
+          mkdir -p reports
+          for m in threatmodels/*.yaml; do
+            n=$(basename "$m" .yaml)
+            aitm analyze "$m" -f markdown -o "reports/threat-model-$n.md"
+            aitm analyze "$m" -f sarif -o "reports/threat-model-$n.sarif" --fail-on critical
+          done
+          cat reports/threat-model-*.md >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: threat-model, path: reports/ }
+
+  container:
+    needs: [test, sast]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+      id-token: write   # keyless signing with cosign
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/build-push-action@v6
+        with:
+          context: .
+          load: true
+          tags: aitm:ci
+      - name: Lint Dockerfile (hadolint)
+        uses: hadolint/hadolint-action@v3.1.0
+        with: { dockerfile: Dockerfile }
+      - name: Trivy image scan (fail on fixable HIGH/CRITICAL)
+        uses: aquasecurity/trivy-action@0.28.0
+        with:
+          image-ref: aitm:ci
+          severity: HIGH,CRITICAL
+          ignore-unfixed: true
+          exit-code: "1"
+          scanners: vuln,secret
+      - name: SBOM (CycloneDX)
+        uses: aquasecurity/trivy-action@0.28.0
+        with:
+          image-ref: aitm:ci
+          format: cyclonedx
+          output: sbom.cdx.json
+          scan-type: image
+      - uses: actions/upload-artifact@v4
+        with: { name: sbom, path: sbom.cdx.json }
+      - name: Smoke test the container
+        run: |
+          docker run -d --name aitm --read-only --tmpfs /tmp --cap-drop ALL -p 8000:8000 aitm:ci
+          for i in $(seq 1 20); do curl -fsS localhost:8000/readyz && break; sleep 1; done
+          curl -fsS -X POST localhost:8000/api/v1/analyze -H 'content-type: application/json' \
+            --data "$(python3 -c 'import json;print(json.dumps({"model_yaml":open("threatmodels/aitm.yaml").read()}))')" | head -c 300
+      - name: Push to GHCR and sign
+        if: github.event_name == 'push'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          echo "$GH_TOKEN" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
+          IMG=$(echo "$IMAGE" | tr '[:upper:]' '[:lower:]')
+          TAG=${GITHUB_REF_NAME//\//-}
+          docker tag aitm:ci "$IMG:$TAG"; docker tag aitm:ci "$IMG:sha-${GITHUB_SHA::7}"
+          docker push "$IMG:$TAG"; docker push "$IMG:sha-${GITHUB_SHA::7}"
+          echo "DIGEST=$(docker inspect --format='{{index .RepoDigests 0}}' "$IMG:$TAG")" >> "$GITHUB_ENV"
+      - uses: sigstore/cosign-installer@v3
+        if: github.event_name == 'push'
+      - name: Sign image (keyless)
+        if: github.event_name == 'push'
+        run: cosign sign --yes "$DIGEST"
+
+  k8s:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: azure/setup-helm@v4
+      - name: Helm lint and render
+        run: |
+          helm lint deploy/helm/aitm
+          helm template aitm deploy/helm/aitm > rendered.yaml
+      - name: Validate manifests (kubeconform)
+        run: |
+          curl -sSL https://github.com/yannh/kubeconform/releases/download/v0.7.0/kubeconform-linux-amd64.tar.gz | tar xz
+          ./kubeconform -strict -summary -ignore-missing-schemas rendered.yaml deploy/k8s/*.yaml
+      - name: Misconfiguration scan (Trivy config)
+        uses: aquasecurity/trivy-action@0.28.0
+        with:
+          scan-type: config
+          scan-ref: deploy
+          severity: HIGH,CRITICAL
+          exit-code: "1"

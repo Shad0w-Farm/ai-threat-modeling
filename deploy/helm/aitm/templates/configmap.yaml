@@ -1,0 +1,15 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "aitm.fullname" . }}
+  namespace: {{ .Release.Namespace }}
+  labels: {{- include "aitm.labels" . | nindent 4 }}
+data:
+  AITM_RATE_LIMIT_PER_MIN: {{ .Values.config.rateLimitPerMin | quote }}
+  AITM_MAX_BODY_BYTES: {{ .Values.config.maxBodyBytes | quote }}
+  AITM_TRUST_PROXY: {{ ternary "1" "0" .Values.config.trustProxy | quote }}
+  AITM_LLM_PROVIDER: {{ .Values.config.llm.provider | quote }}
+  AITM_LLM_BASE_URL: {{ .Values.config.llm.baseUrl | quote }}
+  AITM_LLM_MODEL: {{ .Values.config.llm.model | quote }}
+  AITM_LLM_MAX_CALLS_PER_HOUR: {{ .Values.config.llm.maxCallsPerHour | quote }}
+  AITM_LLM_TIMEOUT: {{ .Values.config.llm.timeoutSeconds | quote }}

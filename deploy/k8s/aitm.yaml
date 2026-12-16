@@ -1,0 +1,231 @@
+# Rendered from deploy/helm/aitm with default values: helm template aitm deploy/helm/aitm -n aitm
+# Apply: kubectl create ns aitm && kubectl apply -f deploy/k8s/aitm.yaml
+# Set real API keys first: edit the Secret or use an existing one.
+---
+# Source: aitm/templates/networkpolicy.yaml
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: aitm
+  namespace: aitm
+  labels:
+    app.kubernetes.io/name: aitm
+    app.kubernetes.io/instance: aitm
+    app.kubernetes.io/version: "0.1.0"
+    app.kubernetes.io/managed-by: Helm
+    helm.sh/chart: aitm-0.1.0
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: aitm
+      app.kubernetes.io/instance: aitm
+  policyTypes: [Ingress, Egress]
+  ingress:
+    - ports: [{ port: 8000, protocol: TCP }]
+  egress:
+    - to:
+        - namespaceSelector: {}
+          podSelector: { matchLabels: { k8s-app: kube-dns } }
+      ports:
+        - { port: 53, protocol: UDP }
+        - { port: 53, protocol: TCP }
+---
+# Source: aitm/templates/pdb.yaml
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: aitm
+  namespace: aitm
+  labels:
+    app.kubernetes.io/name: aitm
+    app.kubernetes.io/instance: aitm
+    app.kubernetes.io/version: "0.1.0"
+    app.kubernetes.io/managed-by: Helm
+    helm.sh/chart: aitm-0.1.0
+spec:
+  minAvailable: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: aitm
+      app.kubernetes.io/instance: aitm
+---
+# Source: aitm/templates/serviceaccount.yaml
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: aitm
+  namespace: aitm
+  labels:
+    app.kubernetes.io/name: aitm
+    app.kubernetes.io/instance: aitm
+    app.kubernetes.io/version: "0.1.0"
+    app.kubernetes.io/managed-by: Helm
+    helm.sh/chart: aitm-0.1.0
+automountServiceAccountToken: false
+---
+# Source: aitm/templates/secret.yaml
+apiVersion: v1
+kind: Secret
+metadata:
+  name: aitm
+  namespace: aitm
+  labels:
+    app.kubernetes.io/name: aitm
+    app.kubernetes.io/instance: aitm
+    app.kubernetes.io/version: "0.1.0"
+    app.kubernetes.io/managed-by: Helm
+    helm.sh/chart: aitm-0.1.0
+type: Opaque
+stringData:
+  AITM_API_KEYS: ""
+  AITM_LLM_API_KEY: ""
+---
+# Source: aitm/templates/configmap.yaml
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: aitm
+  namespace: aitm
+  labels:
+    app.kubernetes.io/name: aitm
+    app.kubernetes.io/instance: aitm
+    app.kubernetes.io/version: "0.1.0"
+    app.kubernetes.io/managed-by: Helm
+    helm.sh/chart: aitm-0.1.0
+data:
+  AITM_RATE_LIMIT_PER_MIN: "60"
+  AITM_MAX_BODY_BYTES: "1.048576e+06"
+  AITM_TRUST_PROXY: "0"
+  AITM_LLM_PROVIDER: "none"
+  AITM_LLM_BASE_URL: "http://ollama:11434/v1"
+  AITM_LLM_MODEL: "qwen2.5:3b"
+  AITM_LLM_MAX_CALLS_PER_HOUR: "60"
+  AITM_LLM_TIMEOUT: "60"
+---
+# Source: aitm/templates/service.yaml
+apiVersion: v1
+kind: Service
+metadata:
+  name: aitm
+  namespace: aitm
+  labels:
+    app.kubernetes.io/name: aitm
+    app.kubernetes.io/instance: aitm
+    app.kubernetes.io/version: "0.1.0"
+    app.kubernetes.io/managed-by: Helm
+    helm.sh/chart: aitm-0.1.0
+spec:
+  type: ClusterIP
+  selector:
+    app.kubernetes.io/name: aitm
+    app.kubernetes.io/instance: aitm
+  ports:
+    - { name: http, port: 80, targetPort: http, protocol: TCP }
+---
+# Source: aitm/templates/deployment.yaml
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: aitm
+  namespace: aitm
+  labels:
+    app.kubernetes.io/name: aitm
+    app.kubernetes.io/instance: aitm
+    app.kubernetes.io/version: "0.1.0"
+    app.kubernetes.io/managed-by: Helm
+    helm.sh/chart: aitm-0.1.0
+spec:
+  revisionHistoryLimit: 5
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: aitm
+      app.kubernetes.io/instance: aitm
+  strategy:
+    type: RollingUpdate
+    rollingUpdate: { maxSurge: 1, maxUnavailable: 0 }
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: aitm
+        app.kubernetes.io/instance: aitm
+      annotations:
+        checksum/config: ace239e1b805c062ca756330307fc076a68a3e63c918ac93260aca87f07b9351
+    spec:
+      serviceAccountName: aitm
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        fsGroup: 65532
+        seccompProfile: { type: RuntimeDefault }
+      terminationGracePeriodSeconds: 30
+      containers:
+        - name: aitm
+          image: "ghcr.io/shad0w-farm/ai-threat-modeling:0.1.0"
+          imagePullPolicy: IfNotPresent
+          ports:
+            - { name: http, containerPort: 8000, protocol: TCP }
+          envFrom:
+            - configMapRef: { name: aitm }
+            - secretRef: { name: aitm }
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            privileged: false
+            capabilities: { drop: [ALL] }
+          livenessProbe:
+            httpGet: { path: /healthz, port: http }
+            periodSeconds: 15
+            timeoutSeconds: 3
+            failureThreshold: 3
+          readinessProbe:
+            httpGet: { path: /readyz, port: http }
+            periodSeconds: 10
+            timeoutSeconds: 3
+          startupProbe:
+            httpGet: { path: /healthz, port: http }
+            periodSeconds: 2
+            failureThreshold: 30
+          resources:
+            limits:
+              cpu: "1"
+              memory: 512Mi
+            requests:
+              cpu: 100m
+              memory: 128Mi
+          volumeMounts:
+            - { name: tmp, mountPath: /tmp }
+      volumes:
+        - name: tmp
+          emptyDir: { sizeLimit: 64Mi }
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: kubernetes.io/hostname
+          whenUnsatisfiable: ScheduleAnyway
+          labelSelector:
+            matchLabels:
+              app.kubernetes.io/name: aitm
+              app.kubernetes.io/instance: aitm
+---
+# Source: aitm/templates/hpa.yaml
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: aitm
+  namespace: aitm
+  labels:
+    app.kubernetes.io/name: aitm
+    app.kubernetes.io/instance: aitm
+    app.kubernetes.io/version: "0.1.0"
+    app.kubernetes.io/managed-by: Helm
+    helm.sh/chart: aitm-0.1.0
+spec:
+  scaleTargetRef: { apiVersion: apps/v1, kind: Deployment, name: aitm }
+  minReplicas: 2
+  maxReplicas: 6
+  metrics:
+    - type: Resource
+      resource:
+        name: cpu
+        target: { type: Utilization, averageUtilization: 70 }

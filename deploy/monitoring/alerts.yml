@@ -1,0 +1,47 @@
+groups:
+  - name: aitm
+    rules:
+      - alert: AitmDown
+        expr: up{job="aitm"} == 0
+        for: 2m
+        labels: { severity: critical }
+        annotations:
+          summary: aitm is not answering metrics scrapes
+          runbook: docs/RUNBOOK.md#aitmdown
+      - alert: AitmHighErrorRate
+        expr: |
+          sum(rate(aitm_http_requests_total{status=~"5.."}[5m]))
+            / clamp_min(sum(rate(aitm_http_requests_total[5m])), 1e-9) > 0.05
+        for: 5m
+        labels: { severity: warning }
+        annotations:
+          summary: More than 5% of aitm requests fail with 5xx
+          runbook: docs/RUNBOOK.md#aitmhigherrorrate
+      - alert: AitmSlowAnalyses
+        expr: |
+          histogram_quantile(0.95, sum by (le) (rate(aitm_http_request_duration_seconds_bucket{route="/api/v1/analyze"}[10m]))) > 10
+        for: 10m
+        labels: { severity: warning }
+        annotations:
+          summary: p95 analyze latency above 10s (usually the LLM)
+          runbook: docs/RUNBOOK.md#aitmslowanalyses
+      - alert: AitmLLMFailing
+        expr: sum(rate(aitm_llm_calls_total{outcome!="ok"}[15m])) > 0 and sum(rate(aitm_llm_calls_total{outcome="ok"}[15m])) == 0
+        for: 15m
+        labels: { severity: warning }
+        annotations:
+          summary: Every LLM call is failing; reports fall back to rules only
+          runbook: docs/RUNBOOK.md#aitmllmfailing
+      - alert: AitmLLMTokenSpike
+        expr: sum(increase(aitm_llm_tokens_total[1h])) > 2000000
+        labels: { severity: warning }
+        annotations:
+          summary: Over 2M LLM tokens in the last hour; check for abuse or a loop (cost)
+          runbook: docs/RUNBOOK.md#aitmllmtokenspike
+      - alert: AitmRateLimited
+        expr: sum(rate(aitm_rate_limited_total[5m])) > 1
+        for: 10m
+        labels: { severity: info }
+        annotations:
+          summary: Clients are being rate limited; possible abuse or a misconfigured CI job
+          runbook: docs/RUNBOOK.md#aitmratelimited

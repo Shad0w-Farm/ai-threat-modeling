@@ -1,0 +1,64 @@
+# GitLab CI equivalent of .github/workflows/ci.yml (free runners, no paid features).
+stages: [test, scan, build, threat-model]
+
+variables:
+  PIP_DISABLE_PIP_VERSION_CHECK: "1"
+
+.py:
+  image: python:3.13-slim
+  before_script:
+    - pip install -q -e '.[dev]'
+
+lint-test:
+  extends: .py
+  stage: test
+  script:
+    - ruff check .
+    - ruff format --check .
+    - pytest -q --junitxml=junit.xml
+  artifacts:
+    reports: { junit: junit.xml }
+
+sast:
+  extends: .py
+  stage: scan
+  script:
+    - bandit -q -r src
+    - semgrep scan --error --config p/python --config p/javascript --config p/secrets --config p/dockerfile
+        --exclude-rule python.lang.maintainability.useless-inner-function.useless-inner-function
+        --exclude-rule dockerfile.security.missing-image-version.missing-image-version src Dockerfile
+    - pip-audit --strict .   # runtime deps from pyproject
+
+trivy-fs-config:
+  stage: scan
+  image: { name: aquasec/trivy:latest, entrypoint: [""] }
+  script:
+    - trivy fs --scanners vuln,secret --exit-code 1 --severity HIGH,CRITICAL --ignore-unfixed .
+    - trivy config --exit-code 1 --severity HIGH,CRITICAL Dockerfile deploy
+
+container:
+  stage: build
+  image: docker:27
+  services: [docker:27-dind]
+  script:
+    - docker build -t aitm:ci .
+    - docker run -d --name aitm -p 8000:8000 --read-only --cap-drop ALL aitm:ci
+    - sleep 5 && docker exec aitm python3 -c "import urllib.request;urllib.request.urlopen('http://127.0.0.1:8000/readyz')"
+    - docker run --rm -v /var/run/docker.sock:/var/run/docker.sock aquasec/trivy:latest image
+        --exit-code 1 --severity HIGH,CRITICAL --ignore-unfixed aitm:ci
+
+helm:
+  stage: scan
+  image: { name: alpine/helm:3.18.4, entrypoint: [""] }
+  script:
+    - helm lint deploy/helm/aitm
+    - helm template aitm deploy/helm/aitm > rendered.yaml
+  artifacts: { paths: [rendered.yaml] }
+
+threat-model:
+  extends: .py
+  stage: threat-model
+  script:
+    - for f in threatmodels/*.yaml; do aitm analyze "$f" -f markdown -o "report-$(basename "$f" .yaml).md" --fail-on critical; done
+    - aitm analyze threatmodels/aitm.yaml -f sarif -o aitm.sarif
+  artifacts: { paths: ["report-*.md", aitm.sarif] }

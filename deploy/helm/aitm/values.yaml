@@ -1,0 +1,68 @@
+replicaCount: 2
+image:
+  repository: ghcr.io/shad0w-farm/ai-threat-modeling
+  tag: ""            # defaults to .Chart.AppVersion
+  digest: ""         # set to sha256:... to pin
+  pullPolicy: IfNotPresent
+imagePullSecrets: []
+
+config:
+  rateLimitPerMin: 60
+  maxBodyBytes: 1048576
+  trustProxy: false   # set true only behind an ingress that sets X-Forwarded-For
+  llm:
+    provider: none    # none | openai-compatible
+    baseUrl: http://ollama:11434/v1
+    model: qwen2.5:3b
+    maxCallsPerHour: 60
+    timeoutSeconds: 60
+
+# API keys and the LLM key come from a Secret. Prefer existingSecret (managed outside Helm).
+secrets:
+  existingSecret: ""   # keys: AITM_API_KEYS, AITM_LLM_API_KEY
+  apiKeys: ""          # comma separated; only used when existingSecret is empty
+  llmApiKey: ""
+
+service:
+  type: ClusterIP
+  port: 80
+
+ingress:
+  enabled: false
+  className: ""
+  annotations: {}
+  host: aitm.example.internal
+  tls: []
+
+resources:
+  requests: { cpu: 100m, memory: 128Mi }
+  limits: { cpu: "1", memory: 512Mi }
+
+autoscaling:
+  enabled: true
+  minReplicas: 2
+  maxReplicas: 6
+  targetCPUUtilizationPercentage: 70
+
+podDisruptionBudget:
+  enabled: true
+  minAvailable: 1
+
+networkPolicy:
+  enabled: true
+  # Egress to the LLM endpoint; leave empty to block all egress except DNS.
+  llmEgress: []
+  #  - to: [{ipBlock: {cidr: 0.0.0.0/0}}]
+  #    ports: [{port: 443, protocol: TCP}]
+  ingressFrom: []     # extra peers allowed to reach the pod (ingress controller, prometheus)
+
+serviceMonitor:
+  enabled: false
+  interval: 30s
+
+prometheusRule:
+  enabled: false
+
+nodeSelector: {}
+tolerations: []
+affinity: {}

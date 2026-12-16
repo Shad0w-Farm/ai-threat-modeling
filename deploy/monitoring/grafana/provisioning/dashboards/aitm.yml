@@ -1,0 +1,6 @@
+apiVersion: 1
+providers:
+  - name: aitm
+    folder: aitm
+    type: file
+    options: { path: /var/lib/grafana/dashboards }

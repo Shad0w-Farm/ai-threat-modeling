@@ -40,7 +40,7 @@ def to_markdown(r: ThreatReport) -> str:
         "## Summary",
         "",
         f"- **Risk score:** {s.risk_score}/100",
-        f"- **Threats:** {s.total} total, {s.open} open, {s.mitigated} mitigated",
+        f"- **Threats:** {s.total} total, {s.open} open, {s.mitigated} mitigated, {s.accepted} accepted",
         "- **Open by severity:** " + ", ".join(f"{k} {v}" for k, v in s.by_severity.items()),
         "- **By framework:** " + ", ".join(f"{k} {v}" for k, v in s.by_framework.items()),
         "",
@@ -80,6 +80,11 @@ def to_markdown(r: ThreatReport) -> str:
             "References: " + ", ".join(_md(x) for x in t.references) if t.references else "",
             "",
         ]
+    accepted = [t for t in r.threats if t.status == Status.accepted]
+    if accepted:
+        out += ["## Accepted risks", ""]
+        out += [f"- {t.id} {_md(t.title)}: {_md(t.acceptance or '')}" for t in accepted]
+        out.append("")
     if r.suggested_controls:
         out += ["## Suggested controls (add to the model and re-run)", ""]
         for el, ctrls in r.suggested_controls.items():

@@ -203,3 +203,43 @@ def test_mermaid_sanitises_labels():
     r = analyze(m)
     assert "<b>" not in r.mermaid and '"]' not in r.mermaid.split("\n")[2].replace('("', "").rstrip('")')
     assert r.mermaid.startswith("flowchart LR")
+
+
+# ---------------------------------------------------------------- risk acceptance
+def _accept(expires=None, element="api"):
+    return {
+        "name": "t",
+        "components": [{"id": "api", "type": "process", "internet_facing": True}],
+        "accepted_risks": [
+            {
+                "rule_id": "STRIDE-D-01",
+                "element_id": element,
+                "reason": "Behind a CDN with DDoS protection",
+                "owner": "ops",
+                **({"expires": expires} if expires else {}),
+            }
+        ],
+    }
+
+
+def test_accepted_risk_not_open():
+    from datetime import date
+
+    r = analyze(SystemModel.model_validate(_accept(expires="2030-01-01")))
+    t = next(x for x in r.threats if x.rule_id == "STRIDE-D-01")
+    assert t.status == Status.accepted and "CDN" in t.acceptance and "ops" in t.acceptance
+    assert r.summary.accepted == 1 and r.summary.open == r.summary.total - 1 - r.summary.mitigated
+    expired = run_rules(SystemModel.model_validate(_accept(expires="2020-01-01")), today=date(2026, 1, 1))
+    assert next(x for x in expired if x.rule_id == "STRIDE-D-01").status == Status.open
+
+
+def test_accepted_risk_unknown_element_rejected():
+    with pytest.raises(ValidationError, match="unknown element"):
+        SystemModel.model_validate(_accept(element="ghost"))
+
+
+def test_accepted_risk_shows_in_markdown():
+    from aitm.export import to_markdown
+
+    md = to_markdown(analyze(SystemModel.model_validate(_accept())))
+    assert "## Accepted risks" in md and "Behind a CDN" in md

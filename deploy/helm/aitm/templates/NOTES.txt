@@ -1,0 +1,6 @@
+aitm is deployed. Try:
+  kubectl -n {{ .Release.Namespace }} port-forward svc/{{ include "aitm.fullname" . }} 8000:{{ .Values.service.port }}
+  open http://localhost:8000
+{{- if and (not .Values.secrets.existingSecret) (not .Values.secrets.apiKeys) }}
+WARNING: no API keys set; the API is open to anyone who can reach the Service.
+{{- end }}

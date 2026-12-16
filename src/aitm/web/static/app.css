@@ -46,7 +46,7 @@ button:disabled { opacity: .6; cursor: default; }
 .threat .cat { color: var(--muted); font-size: 12px; }
 .pill { font-size: 11px; padding: 1px 7px; border-radius: 10px; border: 1px solid currentColor; text-transform: uppercase; letter-spacing: .02em; }
 .sev-critical { color: var(--crit); } .sev-high { color: var(--high); } .sev-medium { color: var(--med); } .sev-low, .sev-info { color: var(--low); }
-.st-open { color: var(--muted); } .st-mitigated { color: var(--ok); } .llm { color: var(--accent); }
+.st-open { color: var(--muted); } .st-mitigated { color: var(--ok); } .st-accepted { color: var(--med); } .llm { color: var(--accent); }
 .diagram { overflow: auto; background: #fff; border-radius: 8px; padding: 8px; }
 pre { white-space: pre-wrap; font-size: 12px; background: var(--bg); padding: 8px; border-radius: 6px; }
 table { border-collapse: collapse; width: 100%; }

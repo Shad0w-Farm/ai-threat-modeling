@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import hashlib
 from collections import Counter, defaultdict
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 
 from aitm import __version__
 from aitm.engine.context import Context
@@ -98,7 +98,7 @@ def _apply(ctx: Context, rule: Rule, element: Component | DataFlow) -> Threat:
     )
 
 
-def run_rules(model: SystemModel, frameworks: set[str] | None = None) -> list[Threat]:
+def run_rules(model: SystemModel, frameworks: set[str] | None = None, today: date | None = None) -> list[Threat]:
     ctx = Context.build(model)
     threats: list[Threat] = []
     for rule in RULES:
@@ -108,7 +108,25 @@ def run_rules(model: SystemModel, frameworks: set[str] | None = None) -> list[Th
         for el in elements:
             if rule.matches(ctx, el):
                 threats.append(_apply(ctx, rule, el))
-    return sort_threats(threats)
+    return sort_threats(apply_acceptances(model, threats, today))
+
+
+def apply_acceptances(model: SystemModel, threats: list[Threat], today: date | None = None) -> list[Threat]:
+    """Mark open threats the model owner explicitly accepted (until an optional expiry date)."""
+    today = today or datetime.now(UTC).date()
+    live = {}
+    for a in model.accepted_risks:
+        if a.expires and date.fromisoformat(a.expires) < today:
+            continue
+        live[(a.rule_id, a.element_id)] = a
+    for t in threats:
+        a = live.get((t.rule_id, t.element_id))
+        if a and t.status == Status.open:
+            t.status = Status.accepted
+            t.acceptance = (
+                a.reason + (f" (owner: {a.owner})" if a.owner else "") + (f" (until {a.expires})" if a.expires else "")
+            )
+    return threats
 
 
 def sort_threats(threats: list[Threat]) -> list[Threat]:
@@ -127,7 +145,8 @@ def summarize(threats: list[Threat]) -> Summary:
     return Summary(
         total=len(threats),
         open=len(open_threats),
-        mitigated=len(threats) - len(open_threats),
+        mitigated=sum(1 for t in threats if t.status == Status.mitigated),
+        accepted=sum(1 for t in threats if t.status == Status.accepted),
         by_severity={s.value: sum(1 for t in open_threats if t.severity == s) for s in Severity},
         by_framework=dict(Counter(t.framework for t in threats)),
         risk_score=risk,

@@ -1,6 +1,6 @@
 "use strict";
 (() => {
-  const $ = (id) => document.getElementById(id);
+  const byId = (id) => document.getElementById(id);
   const state = { report: null, apiKey: "" };
   const SEV = ["critical", "high", "medium", "low", "info"];
 
@@ -35,7 +35,7 @@
   }
 
   function showError(err) {
-    const box = $("error");
+    const box = byId("error");
     box.textContent = err ? String(err.message || err) : "";
     box.classList.toggle("hidden", !err);
   }
@@ -52,48 +52,48 @@
     document.querySelectorAll(".rpane").forEach((p) => p.classList.toggle("hidden", p.id !== "r-" + b.dataset.rtab));
     if (b.dataset.rtab === "diagram") renderDiagram();
   }));
-  $("api-key").addEventListener("input", (e) => { state.apiKey = e.target.value.trim(); });
+  byId("api-key").addEventListener("input", (e) => { state.apiKey = e.target.value.trim(); });
 
   // ---------------------------------------------------------------- init
   async function init() {
     try {
       const info = await api("/api/v1/info");
-      $("status").textContent = `v${info.version} · ${info.rules} rules · LLM: ${info.llm.enabled ? info.llm.model : "off"}`;
-      $("use-llm").disabled = $("describe-llm").disabled = !info.llm.enabled;
+      byId("status").textContent = `v${info.version} · ${info.rules} rules · LLM: ${info.llm.enabled ? info.llm.model : "off"}`;
+      byId("use-llm").disabled = byId("describe-llm").disabled = !info.llm.enabled;
       const ex = await api("/api/v1/examples");
-      const sel = $("example");
+      const sel = byId("example");
       sel.append(el("option", { value: "", text: "— choose —" }));
       ex.forEach((e, i) => sel.append(el("option", { value: String(i), text: e.name })));
-      sel.addEventListener("change", () => { if (sel.value !== "") $("yaml").value = ex[+sel.value].yaml; });
+      sel.addEventListener("change", () => { if (sel.value !== "") byId("yaml").value = ex[+sel.value].yaml; });
       const pick = ex.findIndex((e) => e.id === "rag-support-agent");
-      if (pick >= 0) { sel.value = String(pick); $("yaml").value = ex[pick].yaml; }
+      if (pick >= 0) { sel.value = String(pick); byId("yaml").value = ex[pick].yaml; }
     } catch (err) {
-      $("status").textContent = "not connected";
+      byId("status").textContent = "not connected";
       if (String(err.message).startsWith("401")) showError("This server needs an API key: add it under Settings, then reload examples by pressing Analyze.");
       else showError(err);
     }
   }
 
   // ---------------------------------------------------------------- analyze
-  $("analyze").addEventListener("click", async () => {
+  byId("analyze").addEventListener("click", async () => {
     showError(null);
-    const btn = $("analyze");
+    const btn = byId("analyze");
     busy(btn, true);
     try {
       state.report = await api("/api/v1/analyze", { method: "POST",
-        body: JSON.stringify({ model_yaml: $("yaml").value, use_llm: $("use-llm").checked }) });
+        body: JSON.stringify({ model_yaml: byId("yaml").value, use_llm: byId("use-llm").checked }) });
       render();
     } catch (err) { showError(err); } finally { busy(btn, false); }
   });
 
-  $("describe").addEventListener("click", async () => {
+  byId("describe").addEventListener("click", async () => {
     showError(null);
-    const btn = $("describe");
+    const btn = byId("describe");
     busy(btn, true);
     try {
       const out = await api("/api/v1/describe", { method: "POST",
-        body: JSON.stringify({ text: $("describe-text").value, use_llm: $("describe-llm").checked }) });
-      $("yaml").value = `# drafted by ${out.source}: check and edit before relying on it\n` + out.yaml;
+        body: JSON.stringify({ text: byId("describe-text").value, use_llm: byId("describe-llm").checked }) });
+      byId("yaml").value = `# drafted by ${out.source}: check and edit before relying on it\n` + out.yaml;
       document.querySelector('.tab[data-tab="yaml"]').click();
     } catch (err) { showError(err); } finally { busy(btn, false); }
   });
@@ -101,20 +101,21 @@
   // ---------------------------------------------------------------- render
   function render() {
     const r = state.report, s = r.summary;
-    $("empty").classList.add("hidden");
-    $("result").classList.remove("hidden");
-    const cards = $("cards");
+    byId("empty").classList.add("hidden");
+    byId("result").classList.remove("hidden");
+    const cards = byId("cards");
     cards.replaceChildren(
       card("Risk score", `${s.risk_score}/100`, s.risk_score >= 70 ? "bad" : s.risk_score >= 40 ? "warn" : "good"),
       card("Open threats", `${s.open} of ${s.total}`),
+      card("Accepted", s.accepted || 0),
       ...SEV.slice(0, 4).map((k) => card(k, s.by_severity[k] || 0, "sev-" + k)),
     );
     renderThreats();
     renderControls();
-    $("mermaid-src").textContent = r.mermaid;
-    $("mermaid-out").dataset.rendered = "";
-    if (!$("r-diagram").classList.contains("hidden")) renderDiagram();
-    const notes = $("notes");
+    byId("mermaid-src").textContent = r.mermaid;
+    byId("mermaid-out").dataset.rendered = "";
+    if (!byId("r-diagram").classList.contains("hidden")) renderDiagram();
+    const notes = byId("notes");
     notes.replaceChildren();
     if (r.llm_used) notes.append(el("p", { class: "muted", text: `LLM: ${r.llm_model}. Threats marked "LLM" need human review.` }));
     (r.llm_notes || []).forEach((n) => notes.append(el("p", { class: "muted", text: "• " + n })));
@@ -125,11 +126,11 @@
   }
 
   function renderThreats() {
-    const q = $("filter").value.toLowerCase(), sev = $("f-sev").value, st = $("f-status").value, fw = $("f-fw").value;
+    const q = byId("filter").value.toLowerCase(), sev = byId("f-sev").value, st = byId("f-status").value, fw = byId("f-fw").value;
     const list = state.report.threats.filter((t) =>
       (!sev || t.severity === sev) && (!st || t.status === st) && (!fw || t.framework === fw) &&
       (!q || (t.title + " " + t.category + " " + t.element_id + " " + t.description).toLowerCase().includes(q)));
-    const box = $("threats");
+    const box = byId("threats");
     box.replaceChildren();
     if (!list.length) { box.append(el("p", { class: "muted", text: "No threats match these filters." })); return; }
     for (const t of list) {
@@ -147,15 +148,16 @@
         t.mitigations.forEach((m) => ul.append(el("li", { text: m })));
         d.append(el("strong", { text: "Mitigations" }), ul);
       }
+      if (t.acceptance) d.append(el("p", { class: "muted", text: "Accepted: " + t.acceptance }));
       if (t.controls.length) d.append(el("p", { class: "muted", text: "Closed by any of: " + t.controls.join(", ") }));
       if (t.references.length) d.append(el("p", { class: "muted", text: "References: " + t.references.join(", ") }));
       box.append(d);
     }
   }
-  ["filter", "f-sev", "f-status", "f-fw"].forEach((id) => $(id).addEventListener("input", () => state.report && renderThreats()));
+  ["filter", "f-sev", "f-status", "f-fw"].forEach((id) => byId(id).addEventListener("input", () => state.report && renderThreats()));
 
   function renderControls() {
-    const box = $("controls");
+    const box = byId("controls");
     box.replaceChildren();
     const entries = Object.entries(state.report.suggested_controls);
     if (!entries.length) { box.append(el("p", { text: "No open rule-based threats. Nice work." })); return; }
@@ -167,7 +169,7 @@
   }
 
   async function renderDiagram() {
-    const out = $("mermaid-out");
+    const out = byId("mermaid-out");
     if (!state.report || out.dataset.rendered === "1" || !window.mermaid) return;
     try {
       const { svg } = await window.mermaid.render("dfd" + Date.now(), state.report.mermaid);
@@ -189,7 +191,7 @@
       const headers = { "Content-Type": "application/json" };
       if (state.apiKey) headers["X-API-Key"] = state.apiKey;
       const res = await fetch(`/api/v1/report?format=${fmt}`, { method: "POST", headers,
-        body: JSON.stringify({ model_yaml: $("yaml").value, use_llm: false }) });
+        body: JSON.stringify({ model_yaml: byId("yaml").value, use_llm: false }) });
       if (!res.ok) throw new Error(`${res.status}`);
       const blob = await res.blob();
       const a = el("a", { href: URL.createObjectURL(blob), download: `threat-model.${fmt === "markdown" ? "md" : fmt === "sarif" ? "sarif" : "json"}` });

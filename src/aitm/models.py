@@ -116,6 +116,17 @@ class DataFlow(BaseModel):
         return set(self.data) & SENSITIVE_DATA
 
 
+class AcceptedRisk(BaseModel):
+    """A threat the owner has reviewed and accepted, with a reason. It stops counting as open."""
+
+    model_config = ConfigDict(extra="forbid")
+    rule_id: str = Field(..., max_length=64)
+    element_id: str = Field(..., max_length=64)
+    reason: str = Field(..., min_length=10, max_length=1000)
+    owner: str | None = Field(None, max_length=100)
+    expires: str | None = Field(None, pattern=r"^\d{4}-\d{2}-\d{2}$", description="YYYY-MM-DD; expired = open again")
+
+
 class SystemModel(BaseModel):
     """Architecture-as-code input."""
 
@@ -125,6 +136,7 @@ class SystemModel(BaseModel):
     trust_zones: list[TrustZone] = Field(default_factory=list, max_length=50)
     components: list[Component] = Field(..., min_length=1, max_length=300)
     data_flows: list[DataFlow] = Field(default_factory=list, max_length=1000)
+    accepted_risks: list[AcceptedRisk] = Field(default_factory=list, max_length=500)
 
     @model_validator(mode="after")
     def _check_refs(self) -> SystemModel:
@@ -144,6 +156,10 @@ class SystemModel(BaseModel):
                 raise ValueError(f"data flow {f.id or i}: unknown source/target '{f.source}' -> '{f.target}'")
             if not f.id:
                 f.id = f"flow{i + 1}"
+        elements = known | {f.id for f in self.data_flows}
+        for a in self.accepted_risks:
+            if a.element_id not in elements:
+                raise ValueError(f"accepted risk for unknown element '{a.element_id}'")
         return self
 
     def component(self, cid: str) -> Component:
@@ -178,6 +194,7 @@ SEVERITY_ORDER = {Severity.critical: 4, Severity.high: 3, Severity.medium: 2, Se
 class Status(str, Enum):
     open = "open"
     mitigated = "mitigated"
+    accepted = "accepted"
 
 
 class Threat(BaseModel):
@@ -197,12 +214,14 @@ class Threat(BaseModel):
     controls: list[str] = Field(description="control keys that mitigate this threat")
     references: list[str] = Field(default_factory=list)
     source: str = "rules"  # rules | llm
+    acceptance: str | None = None
 
 
 class Summary(BaseModel):
     total: int
     open: int
     mitigated: int
+    accepted: int = 0
     by_severity: dict[str, int]
     by_framework: dict[str, int]
     risk_score: int = Field(description="0-100, higher is riskier (open threats weighted by severity)")

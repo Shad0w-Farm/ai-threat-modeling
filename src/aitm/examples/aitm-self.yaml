@@ -11,7 +11,7 @@ components:
   - {id: analyst, name: Analyst browser, type: external_entity, trust_zone: internet, data: [internal],
      controls: [api_key]}
   - {id: ci, name: CI pipeline, type: external_entity, trust_zone: internet, controls: [api_key]}
-# residual risks are deliberately left open; see docs/DESIGN.md
+# residual risks: see accepted_risks below and docs/DESIGN.md
   - {id: ingress, name: Ingress (TLS), type: api_gateway, trust_zone: cluster, internet_facing: true,
      controls: [tls, rate_limiting, api_key, error_handling, authorization, logging, sbom, signed_images]}
   - {id: app, name: aitm API and UI, type: process, trust_zone: cluster,
@@ -31,3 +31,16 @@ data_flows:
   - {id: f_llm_app, source: llm, target: app, protocol: https}
   - {id: f_secret, source: secrets, target: app, protocol: k8s-env, encrypted: true, data: [secrets]}
   - {id: f_scrape, source: prometheus, target: app, protocol: http}
+accepted_risks:
+  - rule_id: STRIDE-T-01
+    element_id: ingress
+    reason: The ingress only routes; the app validates every request (pydantic schemas, safe YAML, size limits). Add a WAF if exposed to the internet.
+    owner: platform team
+  - rule_id: STRIDE-I-04
+    element_id: f_ing_app
+    reason: Plain HTTP stays inside the pod network, restricted by NetworkPolicy. Enable mesh mTLS (Istio/Linkerd) where available.
+    owner: platform team
+  - rule_id: STRIDE-I-04
+    element_id: f_scrape
+    reason: Metrics hold no secrets or user data and are scraped inside the cluster, restricted by NetworkPolicy.
+    owner: platform team

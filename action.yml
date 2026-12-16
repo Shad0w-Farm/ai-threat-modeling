@@ -1,0 +1,30 @@
+name: AI threat model check
+description: Threat-model a system model (YAML) with aitm and fail the build on open threats at or above a severity.
+inputs:
+  model:
+    description: Path to the system model YAML
+    required: true
+  fail-on:
+    description: critical | high | medium | low (empty = never fail)
+    default: critical
+  output:
+    description: Markdown report path
+    default: threat-model.md
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-python@v5
+      with: { python-version: "3.13" }
+    - shell: bash
+      run: pip install "${{ github.action_path }}"
+    - shell: bash
+      env:
+        MODEL: ${{ inputs.model }}
+        FAIL_ON: ${{ inputs.fail-on }}
+        OUT: ${{ inputs.output }}
+      run: |
+        args=()
+        [ -n "$FAIL_ON" ] && args+=(--fail-on "$FAIL_ON")
+        aitm analyze "$MODEL" -f markdown -o "$OUT"
+        cat "$OUT" >> "$GITHUB_STEP_SUMMARY"
+        aitm analyze "$MODEL" -f sarif -o "${OUT%.md}.sarif" "${args[@]}"
