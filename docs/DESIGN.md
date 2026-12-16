@@ -54,7 +54,7 @@ flowchart LR
 | Diagram | Mermaid (vendored) | Text diagrams that diff well; no CDN at runtime |
 | Tests | pytest, pytest-cov (≥85% gate) | 90 tests, ~98% coverage |
 | SAST / deps | Ruff (incl. bandit rules), Bandit, Semgrep CE rules, pip-audit | Free, CI-friendly |
-| Container | Distroless Python base, hadolint, Trivy, CycloneDX SBOM, cosign keyless | Smallest attack surface, signed images |
+| Container | Distroless Python base, hadolint, Trivy, CycloneDX SBOM, cosign keyless (opt-in) | Smallest attack surface, signed images |
 | Deploy | Docker Compose, Helm, plain manifests, kubeconform | Works locally and on any cluster |
 | Operate | Prometheus metrics, JSON logs with request id, Grafana dashboard, alert rules | Standard and free |
 | LLM | Ollama (local) by default; any OpenAI-compatible endpoint | Zero cost locally, no lock-in |

@@ -88,6 +88,8 @@ Set `AITM_API_KEYS=key1,key2` to require `X-API-Key` on `/api/*`.
   Plain manifests: `deploy/k8s/aitm.yaml`.
 - **CI**: GitHub Actions (`.github/workflows/ci.yml`) and GitLab CI (`.gitlab-ci.yml`) run lint, tests,
   Bandit, Semgrep, pip-audit, hadolint, Trivy, SBOM, Helm/kubeconform, and threat-model this repo.
+  Images go to your private GHCR on pushes to main. Keyless signing is off by default because it writes to
+  the public Sigstore log; set the repository variable `COSIGN_SIGN=true` to turn it on.
   Use it in other repos with the composite action in `action.yml`.
 
 ## Docs
